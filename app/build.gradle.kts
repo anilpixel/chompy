@@ -36,7 +36,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.jeffarese.chompy"
+        applicationId = "com.jeffarese.chompy.cn"
         minSdk = 26
         targetSdk = 36
         versionCode = 48

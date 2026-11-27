@@ -23,7 +23,10 @@ public final class TerminalRenderer {
 
     final int mTextSize;
     final Typeface mTypeface;
+    final Typeface mBoldTypeface;
     private final Paint mTextPaint = new Paint();
+    /** Read-only paint for character width measurement, never mutated by bold/italic runs. */
+    private final Paint mMeasurePaint = new Paint();
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
@@ -48,17 +51,26 @@ public final class TerminalRenderer {
     private final Path mCurl = new Path();
 
     public TerminalRenderer(int textSize, Typeface typeface) {
+        this(textSize, typeface, null);
+    }
+
+    public TerminalRenderer(int textSize, Typeface typeface, Typeface boldTypeface) {
         mTextSize = textSize;
         mTypeface = typeface;
+        mBoldTypeface = boldTypeface;
 
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
         mTextPaint.setTextSize(textSize);
 
-        mFontLineSpacing = (int) Math.ceil(mTextPaint.getFontSpacing());
-        mFontAscent = (int) Math.ceil(mTextPaint.ascent());
+        mMeasurePaint.setTypeface(typeface);
+        mMeasurePaint.setAntiAlias(true);
+        mMeasurePaint.setTextSize(textSize);
+
+        mFontLineSpacing = (int) Math.ceil(mMeasurePaint.getFontSpacing());
+        mFontAscent = (int) Math.ceil(mMeasurePaint.ascent());
         mFontLineSpacingAndAscent = mFontLineSpacing + mFontAscent;
-        mFontWidth = mTextPaint.measureText("X");
+        mFontWidth = mMeasurePaint.measureText("X");
 
         mLineThickness = Math.max(1f, textSize / 14f);
         mLinePaint.setStyle(Paint.Style.STROKE);
@@ -69,7 +81,7 @@ public final class TerminalRenderer {
         StringBuilder sb = new StringBuilder(" ");
         for (int i = 0; i < asciiMeasures.length; i++) {
             sb.setCharAt(0, (char) i);
-            asciiMeasures[i] = mTextPaint.measureText(sb, 0, 1);
+            asciiMeasures[i] = mMeasurePaint.measureText(sb, 0, 1);
         }
     }
 
@@ -203,11 +215,11 @@ public final class TerminalRenderer {
         if (chars == 1) return measureCodePoint(line[index], line, index, 1);
         if (chars == 2 && Character.isHighSurrogate(line[index]))
             return measureCodePoint(Character.toCodePoint(line[index], line[index + 1]), line, index, 2);
-        return mTextPaint.measureText(line, index, chars);
+        return mMeasurePaint.measureText(line, index, chars);
     }
 
     private float measureCodePoint(int codePoint, char[] line, int index, int chars) {
-        if (codePoint > 0xFFFF) return mTextPaint.measureText(line, index, chars);
+        if (codePoint > 0xFFFF) return mMeasurePaint.measureText(line, index, chars);
         float[] page = bmpMeasures[codePoint >> 8];
         if (page == null) {
             page = new float[256];
@@ -216,7 +228,7 @@ public final class TerminalRenderer {
         }
         float width = page[codePoint & 0xFF];
         if (width < 0) {
-            width = mTextPaint.measureText(line, index, chars);
+            width = mMeasurePaint.measureText(line, index, chars);
             page[codePoint & 0xFF] = width;
         }
         return width;
@@ -293,7 +305,12 @@ public final class TerminalRenderer {
                 foreColor = 0xFF000000 + (red << 16) + (green << 8) + blue;
             }
 
-            mTextPaint.setFakeBoldText(bold);
+            if (mBoldTypeface != null) {
+                mTextPaint.setTypeface(bold ? mBoldTypeface : mTypeface);
+                mTextPaint.setFakeBoldText(false);
+            } else {
+                mTextPaint.setFakeBoldText(bold);
+            }
             mTextPaint.setUnderlineText(underline == TextStyle.UNDERLINE_SINGLE);
             mTextPaint.setTextSkewX(italic ? -0.35f : 0.f);
             mTextPaint.setStrikeThruText(strikeThrough);

@@ -24,9 +24,10 @@ object RexFonts {
     private val SYMBOLS = intArrayOf(R.font.noto_sans_symbols2, R.font.noto_sans_symbols, R.font.noto_sans_math)
 
     @Volatile private var app: Context? = null
-    /** The font files, read once for both typefaces: together they come to about 7 MB. */
+    /** The font files, read once for all typefaces: together they come to about 42 MB (including Maple Mono CN). */
     private val files by lazy { if (Build.VERSION.SDK_INT >= 29) loadFiles() else null }
     private val terminal by lazy { build(bold = false) ?: plain() ?: Typeface.MONOSPACE }
+    private val terminalBold by lazy { buildBoldOnly() }
     private val mono by lazy { build(bold = true) }
 
     /** Remember the app, to load the fonts from when they are first wanted. */
@@ -37,13 +38,20 @@ object RexFonts {
     /** Build the fonts now, off the main thread, so the first terminal or screen of them doesn't wait. */
     fun prewarm() {
         terminal
+        terminalBold
         mono
     }
 
-    /** For the terminal, which draws bold by thickening. */
+    /** For the terminal regular weight. */
     fun terminal(context: Context): Typeface {
         if (app == null) init(context)
         return terminal
+    }
+
+    /** For the terminal bold weight (real bold glyphs for both Latin and CJK, avoiding blurry fake bold). */
+    fun terminalBold(context: Context): Typeface? {
+        if (app == null) init(context)
+        return terminalBold
     }
 
     /** For Compose: regular and bold, with the symbol fonts when there are custom fallbacks. */
@@ -57,6 +65,15 @@ object RexFonts {
         // Throwable: some environments, such as unit tests, can't load fonts at all.
         return try {
             files?.typeface(bold)
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    private fun buildBoldOnly(): Typeface? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        return try {
+            files?.boldTypeface()
         } catch (e: Throwable) {
             null
         }
@@ -79,14 +96,31 @@ object RexFonts {
 
         private val regular = font(res, R.font.jetbrains_mono)
         private val bold = font(res, R.font.jetbrains_mono_bold, 700)
+        private val cjkRegular = font(res, R.font.maple_mono_cn)
+        private val cjkBold = font(res, R.font.maple_mono_cn_bold, 700)
         private val symbols = SYMBOLS.map { android.graphics.fonts.FontFamily.Builder(font(res, it)).build() }
 
         fun typeface(withBold: Boolean): Typeface {
             val main = android.graphics.fonts.FontFamily.Builder(regular)
             if (withBold) main.addFont(bold)
+            val cjk = android.graphics.fonts.FontFamily.Builder(cjkRegular)
+            if (withBold) cjk.addFont(cjkBold)
             val builder = Typeface.CustomFallbackBuilder(main.build())
             for (family in symbols) builder.addCustomFallback(family)
-            return builder.setSystemFallback("monospace").build()
+            builder.addCustomFallback(cjk.build())
+            return builder.setSystemFallback("sans-serif").build()
+        }
+
+        fun boldTypeface(): Typeface {
+            val main = android.graphics.fonts.FontFamily.Builder(bold).build()
+            val cjk = android.graphics.fonts.FontFamily.Builder(cjkBold).build()
+            val builder = Typeface.CustomFallbackBuilder(main)
+            for (family in symbols) builder.addCustomFallback(family)
+            builder.addCustomFallback(cjk)
+            return builder
+                .setStyle(android.graphics.fonts.FontStyle(android.graphics.fonts.FontStyle.FONT_WEIGHT_BOLD, android.graphics.fonts.FontStyle.FONT_SLANT_UPRIGHT))
+                .setSystemFallback("sans-serif")
+                .build()
         }
     }
 }

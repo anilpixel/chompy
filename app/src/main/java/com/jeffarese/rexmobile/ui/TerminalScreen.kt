@@ -37,10 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -205,7 +202,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     fun newTab() = open("Opening a tab…", "open a tab", { conn.newWindow(sid) }) { windowId = it }
 
     val viewport = remember {
-        TerminalViewport(context, RexFonts.terminal(context)).apply {
+        TerminalViewport(context, RexFonts.terminal(context), RexFonts.terminalBold(context)).apply {
             phoneTextSize = settings.textSizePx.value
             onPhoneTextSizeChanged = { settings.textSizePx.value = it }
         }
@@ -333,7 +330,9 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     LaunchedEffect(haptics) { viewport.terminalView.isHapticFeedbackEnabled = haptics }
     DisposableEffect(viewport) { onDispose { viewport.keepScreenOn = false } }
     // While typing, the tabs give their room to the terminal.
-    val imeVisible = WindowInsets.isImeVisible
+    // Stabilize IME visibility and bottom padding so switching IMEs doesn't flash tabs or resize the terminal.
+    val stableIme = rememberStableImeState()
+    val imeVisible = stableIme.visible
     // In landscape the header, tabs and panes would leave the terminal a few rows: the header folds
     // there whatever the setting says, and a tap unfolds it for a while without changing the setting.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -559,6 +558,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
             shell = !agentPane && !isClaude,
             composerFocus = composerFocus,
             onTyped = touched,
+            imeBottomPadding = stableIme.bottomPadding,
         )
     }
 
@@ -729,6 +729,7 @@ internal fun InputPanel(
     shell: Boolean = false,
     composerFocus: FocusRequester? = null,
     onTyped: () -> Unit = {},
+    imeBottomPadding: Dp = rememberStableImeState().bottomPadding,
 ) {
     var draft by remember(blockId) {
         val saved = blockId?.let { model.drafts[it] }.orEmpty()
@@ -821,7 +822,7 @@ internal fun InputPanel(
         DisposableEffect(overlay) { onDispose { overlay.content = null } }
     }
 
-    Column(Modifier.fillMaxWidth().background(Rex.surface).imePadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(Rex.surface).padding(bottom = imeBottomPadding)) {
         HorizontalDivider(thickness = 0.5.dp, color = Rex.divider)
         if (suggestions != null && !suggestionsOver) {
             SlashSuggestions(suggestions, sendEnabled = sendEnabled, expanded = commandsShown, onExpand = toggleCommands, onPick = ::pick)

@@ -1328,7 +1328,7 @@ class RemoteTerminal(
         val size = lastViewSize ?: return
         phoneResizeJob?.cancel()
         phoneResizeJob = scope.launch(Dispatchers.Default) {
-            delay(120)
+            delay(350)
             // The remote may still show this size while a request for another is on its way.
             if (!force && _remoteSize.value == size && requestedSize.let { it == null || it == size }) return@launch
             requestedSize = size

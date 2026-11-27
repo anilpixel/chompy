@@ -164,4 +164,4 @@ fun Composer(
 }
 
 /** How long the keyboard must stay hidden before the message box lets go of focus. */
-private const val IME_HIDE_SETTLE_MS = 300L
+private const val IME_HIDE_SETTLE_MS = 450L

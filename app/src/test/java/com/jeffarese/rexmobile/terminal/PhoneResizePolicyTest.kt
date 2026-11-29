@@ -1,0 +1,44 @@
+package com.jeffarese.rexmobile.terminal
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PhoneResizePolicyTest {
+    @Test
+    fun keyboardOpenHeightOnlyShrinkDoesNotTriggerRemoteResize() {
+        val full = RemoteSize(columns = 42, rows = 46)
+        val withKeyboard = RemoteSize(columns = 42, rows = 24)
+        assertFalse(shouldSendPhoneResize(requested = full, remote = full, target = withKeyboard, force = false))
+    }
+
+    @Test
+    fun keyboardCloseBackToFullHeightDoesNotTriggerRemoteResize() {
+        val full = RemoteSize(columns = 42, rows = 46)
+        assertFalse(shouldSendPhoneResize(requested = full, remote = full, target = full, force = false))
+    }
+
+    @Test
+    fun openingFirstWithKeyboardThenClosingExpandsOnceToFullHeight() {
+        val withKeyboard = RemoteSize(columns = 42, rows = 24)
+        val full = RemoteSize(columns = 42, rows = 46)
+        assertTrue(shouldSendPhoneResize(requested = withKeyboard, remote = withKeyboard, target = full, force = false))
+    }
+
+    @Test
+    fun columnChangeFromPinchOrRotationAlwaysResizes() {
+        val portrait = RemoteSize(columns = 42, rows = 46)
+        val landscape = RemoteSize(columns = 92, rows = 20)
+        assertTrue(shouldSendPhoneResize(requested = portrait, remote = portrait, target = landscape, force = false))
+
+        val zoomedIn = RemoteSize(columns = 34, rows = 38)
+        assertTrue(shouldSendPhoneResize(requested = portrait, remote = portrait, target = zoomedIn, force = false))
+    }
+
+    @Test
+    fun forceResizeAlwaysSends() {
+        val full = RemoteSize(columns = 42, rows = 46)
+        val withKeyboard = RemoteSize(columns = 42, rows = 24)
+        assertTrue(shouldSendPhoneResize(requested = full, remote = full, target = withKeyboard, force = true))
+    }
+}

@@ -59,6 +59,30 @@ import kotlin.math.sign
 data class RemoteSize(val columns: Int, val rows: Int)
 
 /**
+ * Decides whether a viewport size change should trigger a remote PTY resize.
+ *
+ * When the soft keyboard opens in phone mode, only [target.rows] shrinks while [target.columns]
+ * stays identical. Sending a remote resize for that height-only shrink triggers SIGWINCH on the
+ * server, causing CLI agents (Claude Code, agy, Ink TUIs) to clear and re-render the entire
+ * conversation history. Skipping height-only shrinks lets TerminalView's bottom-lift keep the
+ * prompt pinned right above the keyboard with zero remote redraw.
+ */
+internal fun shouldSendPhoneResize(
+    requested: RemoteSize?,
+    remote: RemoteSize?,
+    target: RemoteSize,
+    force: Boolean,
+): Boolean {
+    if (force) return true
+    if (remote == target && (requested == null || requested == target)) return false
+    val current = requested ?: remote
+    if (current != null && target.columns == current.columns && target.rows < current.rows) {
+        return false
+    }
+    return true
+}
+
+/**
  * A key for [RemoteTerminal.sendKey], named as Rex names physical keys. The server encodes it for
  * the program's current keyboard mode, such as the Kitty keyboard protocol Claude Code turns on.
  */
@@ -1329,8 +1353,7 @@ class RemoteTerminal(
         phoneResizeJob?.cancel()
         phoneResizeJob = scope.launch(Dispatchers.Default) {
             delay(350)
-            // The remote may still show this size while a request for another is on its way.
-            if (!force && _remoteSize.value == size && requestedSize.let { it == null || it == size }) return@launch
+            if (!shouldSendPhoneResize(requestedSize, _remoteSize.value, size, force)) return@launch
             requestedSize = size
             runCatching {
                 host.blockMethod(sessionId, blockId, "resize", buildJsonObject {

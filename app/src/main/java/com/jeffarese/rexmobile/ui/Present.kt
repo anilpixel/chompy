@@ -87,13 +87,9 @@ fun blockTitle(meta: BlockMeta?, fallback: String = "Terminal"): String {
 }
 
 fun windowTitle(win: WindowView, meta: BlockMeta?): String {
-    val label = win.label?.takeIf { it.isNotBlank() && !DEFAULT_WINDOW_LABEL.matches(it) }
-    val fromBlock = blockTitle(meta, "")
-    return when {
-        meta?.taskTitle != null -> fromBlock
-        label != null && (fromBlock.isBlank() || fromBlock == displayProgram(meta)) -> label
-        else -> fromBlock.ifBlank { label ?: "Terminal" }
-    }
+    val label = win.label?.trim()?.takeIf { it.isNotEmpty() && !DEFAULT_WINDOW_LABEL.matches(it) }
+    if (label != null) return label
+    return blockTitle(meta)
 }
 
 /** True when the main line is just the program's name, so the path is worth showing beside it. */

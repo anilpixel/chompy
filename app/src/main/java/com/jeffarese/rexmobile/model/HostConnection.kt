@@ -383,7 +383,23 @@ class HostConnection(
             }
             "session_label_changed" -> {
                 val label = p.str("label") ?: return
-                _state.update { st -> st.copy(sessions = st.sessions.map { if (it.sessionId == sid) it.copy(label = label) else it }) }
+                _state.update { st ->
+                    val updatedViews = st.views[sid]?.let { v -> st.views + (sid to v.copy(label = label)) } ?: st.views
+                    st.copy(
+                        sessions = st.sessions.map { if (it.sessionId == sid) it.copy(label = label) else it },
+                        views = updatedViews,
+                    )
+                }
+            }
+            "window_label_changed" -> {
+                val wid = p.str("window_id") ?: return
+                val label = p.str("label")
+                _state.update { st ->
+                    val view = st.views[sid] ?: return@update st
+                    val windows = view.windows ?: return@update st
+                    val updated = windows.map { w -> if (w.windowId == wid) w.copy(label = label) else w }
+                    st.copy(views = st.views + (sid to view.copy(windows = updated)))
+                }
             }
             "block_closed" -> {
                 val bid = p.str("block_id") ?: return

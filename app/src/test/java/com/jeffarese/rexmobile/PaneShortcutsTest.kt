@@ -44,7 +44,11 @@ class PaneShortcutsTest {
     @Test
     fun anOpenedPaneGetsAShortcutThatOpensItAgainNamedAsHomeNamesIt() {
         val claude = BlockMeta("s1", title = "✳ Claude Code", statuses = listOf(ProgramStatus(state = "working", app = "claude", title = "Fix the login test")))
-        shortcuts.opened(Target("h1", "s1", "w-b1", "b1"), host("b1", metas = mapOf("b1" to claude)))
+        val state = host("b1", metas = mapOf("b1" to claude)).let { st ->
+            val v = st.views.getValue("s1")
+            st.copy(views = mapOf("s1" to v.copy(windows = v.windows?.map { it.copy(label = "Window 12345678") })))
+        }
+        shortcuts.opened(Target("h1", "s1", "w-b1", "b1"), state)
 
         val s = dynamic().single()
         assertEquals("Fix the login test", s.shortLabel)

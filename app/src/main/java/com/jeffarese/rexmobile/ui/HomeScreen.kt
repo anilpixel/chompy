@@ -773,7 +773,7 @@ private fun AgentCard(
 ) {
     val status = e.meta.status
     val color = e.group.color()
-    val title = blockTitle(e.meta)
+    val title = if (e.window.terminalBlocks.size <= 1) windowTitle(e.window, e.meta) else blockTitle(e.meta)
     val detail = agentDetail(e.meta, title)
     val shape = RoundedCornerShape(
         topStart = if (first) 18.dp else 0.dp, topEnd = if (first) 18.dp else 0.dp,

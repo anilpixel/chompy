@@ -1,10 +1,39 @@
 package com.jeffarese.rexmobile.ui
 
+import com.jeffarese.rexmobile.model.BlockMeta
+import com.jeffarese.rexmobile.rex.ProgramStatus
+import com.jeffarese.rexmobile.rex.WindowView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PresentTest {
+    @Test
+    fun customWindowLabelTakesPrecedenceOverTerminalTitle() {
+        val win = WindowView(windowId = "window:1", label = "走通流程")
+        val meta = BlockMeta(
+            sessionId = "session:1",
+            title = "~/github/chompy",
+            process = "agy",
+            statuses = listOf(ProgramStatus(state = "busy", title = "Fixing bugs")),
+        )
+        assertEquals("走通流程", windowTitle(win, meta))
+    }
+
+    @Test
+    fun defaultHexWindowLabelFallsBackToBlockTitle() {
+        val win = WindowView(windowId = "window:1", label = "Window 71fe20b9")
+        val meta = BlockMeta(sessionId = "session:1", title = "Antigravity", process = "agy")
+        assertEquals("Antigravity", windowTitle(win, meta))
+    }
+
+    @Test
+    fun blankWindowLabelFallsBackToBlockTitle() {
+        val win = WindowView(windowId = "window:1", label = "   ")
+        val meta = BlockMeta(sessionId = "session:1", title = "", process = "zsh")
+        assertEquals("zsh", windowTitle(win, meta))
+    }
+
     @Test
     fun fileUrlsBecomeHomeRelativePaths() {
         assertEquals("~/src/app", prettyPath("file://studio/Users/alex/src/app"))

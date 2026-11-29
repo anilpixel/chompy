@@ -216,6 +216,11 @@ class AppModel(
             hostStore.hosts.collect { syncConnections(it) }
         }
         scope.launch(Dispatchers.Main) {
+            settings.phoneMode.flow.collect { on ->
+                if (!on) terminals.values.forEach { it.setPhoneSized(false) }
+            }
+        }
+        scope.launch(Dispatchers.Main) {
             ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) = onForeground()
                 override fun onStop(owner: LifecycleOwner) = onBackground()

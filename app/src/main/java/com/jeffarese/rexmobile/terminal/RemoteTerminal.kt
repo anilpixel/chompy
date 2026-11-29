@@ -61,12 +61,21 @@ data class RemoteSize(val columns: Int, val rows: Int)
 /**
  * Decides whether a viewport size change should trigger a remote PTY resize.
  *
- * When the soft keyboard opens in phone mode, only [target.rows] shrinks while [target.columns]
- * stays identical. Sending a remote resize for that height-only shrink triggers SIGWINCH on the
- * server, causing CLI agents (Claude Code, agy, Ink TUIs) to clear and re-render the entire
- * conversation history. Skipping height-only shrinks lets TerminalView's bottom-lift keep the
- * prompt pinned right above the keyboard with zero remote redraw.
+ * When the soft keyboard opens/closes or UI chrome toggles (header collapse, search bar,
+ * Claude strip, direct-typing composer), only [target.rows] changes while [target.columns]
+ * stays identical. Sending a remote resize for height-only shrinks or small UI chrome deltas
+ * triggers SIGWINCH on the server, causing CLI agents (Claude Code, agy, Ink TUIs) to clear
+ * and re-render the entire conversation history.
+ *
+ * We only send a remote resize when:
+ * - [force] is true, OR
+ * - no size has been established yet, OR
+ * - [target.columns] changed (pinch-zoom font size change or screen rotation), OR
+ * - [target.rows] grew significantly (> [UI_CHROME_ROW_TOLERANCE], e.g. initially opened while
+ *   the keyboard was up and later dismissed to full height).
  */
+internal const val UI_CHROME_ROW_TOLERANCE = 8
+
 internal fun shouldSendPhoneResize(
     requested: RemoteSize?,
     remote: RemoteSize?,
@@ -75,11 +84,10 @@ internal fun shouldSendPhoneResize(
 ): Boolean {
     if (force) return true
     if (remote == target && (requested == null || requested == target)) return false
-    val current = requested ?: remote
-    if (current != null && target.columns == current.columns && target.rows < current.rows) {
-        return false
-    }
-    return true
+    val current = requested ?: remote ?: return true
+    if (target.columns != current.columns) return true
+    // Same columns: skip any shrink (keyboard open / bar open) and small chrome-only expansions.
+    return target.rows - current.rows > UI_CHROME_ROW_TOLERANCE
 }
 
 /**
@@ -270,12 +278,21 @@ class RemoteTerminal(
         }
 
         override fun onViewSize(columns: Int, rows: Int) {
-            lastViewSize = RemoteSize(columns, rows)
+            val incoming = RemoteSize(columns, rows)
+            lastViewSize = incoming
+            val prevPeak = peakViewSize
+            peakViewSize = if (prevPeak != null && prevPeak.columns == columns) {
+                RemoteSize(columns, maxOf(prevPeak.rows, rows))
+            } else {
+                incoming
+            }
             if (_phoneSized.value) requestPhoneSize()
         }
     })
 
     private var lastViewSize: RemoteSize? = null
+    /** Tallest row count seen for the current column width (i.e. full height without soft keyboard). */
+    private var peakViewSize: RemoteSize? = null
     private var phoneResizeJob: Job? = null
     /** The size last asked of the server. */
     @Volatile private var requestedSize: RemoteSize? = null
@@ -435,8 +452,14 @@ class RemoteTerminal(
         if (!_phoneSized.value || paused) return
         inOrder {
             runCatching { host.ownBlock(sessionId, blockId) }
-            // The desktop may have resized it meanwhile, whatever the size last seen here.
-            withContext(Dispatchers.Main) { requestPhoneSize(force = true) }
+            // Only resize if the server's actual size differs from our stable phone size (using peak rows
+            // so returning while the keyboard is open never shrinks the remote PTY and triggers a redraw).
+            withContext(Dispatchers.Main) {
+                val target = peakViewSize ?: lastViewSize ?: return@withContext
+                if (_remoteSize.value != target) {
+                    requestPhoneSize(force = true, explicitTarget = target)
+                }
+            }
         }
     }
 
@@ -1348,8 +1371,8 @@ class RemoteTerminal(
     }
 
     /** Main thread only, as the view's size changes there. */
-    private fun requestPhoneSize(force: Boolean = false) {
-        val size = lastViewSize ?: return
+    private fun requestPhoneSize(force: Boolean = false, explicitTarget: RemoteSize? = null) {
+        val size = explicitTarget ?: peakViewSize ?: lastViewSize ?: return
         phoneResizeJob?.cancel()
         phoneResizeJob = scope.launch(Dispatchers.Default) {
             delay(350)

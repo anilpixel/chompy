@@ -1343,6 +1343,8 @@ public final class TerminalView extends View {
 
         if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)
             || newColumns != mReportedColumns || newRows != mReportedRows) {
+            boolean columnsChanged = (mReportedColumns > 0 && newColumns != mReportedColumns);
+            boolean wasAtBottom = mScroll.isAtBottom();
             mReportedColumns = newColumns;
             mReportedRows = newRows;
             mTermSession.updateSize(newColumns, newRows);
@@ -1354,7 +1356,12 @@ public final class TerminalView extends View {
                 mTerminalCursorBlinkerRunnable.setEmulator(mEmulator);
 
             stopScrolling();
-            mScroll.toBottom();
+            if (wasAtBottom || columnsChanged) {
+                mScroll.toBottom();
+            } else {
+                // Keep the user's scrollback position when only height changes (e.g. opening search bar or keyboard).
+                mScroll.clamp(historyRows());
+            }
             reportScrollback();
             scrollTo(0, 0);
             invalidate();

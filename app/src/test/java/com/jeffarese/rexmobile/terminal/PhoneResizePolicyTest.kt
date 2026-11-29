@@ -36,6 +36,15 @@ class PhoneResizePolicyTest {
     }
 
     @Test
+    fun uiChromeToggleSmallRowDeltaDoesNotTriggerRemoteResize() {
+        val base = RemoteSize(columns = 42, rows = 43)
+        // Collapsing header / closing search bar / hiding Claude strip (+3 rows)
+        assertFalse(shouldSendPhoneResize(requested = base, remote = base, target = RemoteSize(42, 46), force = false))
+        // Opening search bar / expanding header (-3 rows)
+        assertFalse(shouldSendPhoneResize(requested = base, remote = base, target = RemoteSize(42, 40), force = false))
+    }
+
+    @Test
     fun forceResizeAlwaysSends() {
         val full = RemoteSize(columns = 42, rows = 46)
         val withKeyboard = RemoteSize(columns = 42, rows = 24)

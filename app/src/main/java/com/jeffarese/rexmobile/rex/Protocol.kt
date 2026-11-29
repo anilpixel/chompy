@@ -7,9 +7,11 @@ import kotlinx.serialization.json.Json
 // Shapes from the Rex control API, revision 7. Only the fields this app reads are modelled; the
 // server documents the whole API at GET /llms.txt.
 
-const val API_REVISION = 7
+const val API_REVISION = 24
+const val API_MIN_REVISION = 7
 const val CONTROL_PROTOCOL = "rex.control.v1"
 const val TERMINAL_SUBPROTOCOL = "rex.data.terminal.v1"
+const val BYTES_SUBPROTOCOL = "rex.data.bytes.v1"
 const val TERMINAL_CREATOR = "com.superlogical.terminal"
 const val SHELL_FLAVOR = "com.superlogical.terminal.shell"
 

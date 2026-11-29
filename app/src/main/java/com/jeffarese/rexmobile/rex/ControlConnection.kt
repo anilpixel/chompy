@@ -65,7 +65,7 @@ class ControlConnection(
                 val hello = buildJsonObject {
                     put("type", "hello")
                     put("api_revision", API_REVISION)
-                    put("api_min_revision", API_REVISION)
+                    put("api_min_revision", API_MIN_REVISION)
                     putJsonObject("client") {
                         put("kind", "app")
                         put("platform", "other")

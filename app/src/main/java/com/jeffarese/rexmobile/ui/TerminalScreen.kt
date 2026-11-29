@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreVert
@@ -228,6 +229,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     val lineHeightScale by settings.lineHeightScale.flow.collectAsState()
     val s = LocalStrings.current
     var attachDialog by remember { mutableStateOf(false) }
+    var fileBrowserOpen by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableStateOf<UploadProgress?>(null) }
     var uploadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var pendingInsertPath by remember { mutableStateOf<String?>(null) }
@@ -502,6 +504,15 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
                     )
                 }
             }
+            if (blockId != null) {
+                IconButton(onClick = { fileBrowserOpen = true }) {
+                    Icon(
+                        Icons.Outlined.FolderOpen,
+                        contentDescription = if (s.isZh) "浏览 Mac 文件" else "Browse Mac files",
+                        tint = Rex.text,
+                    )
+                }
+            }
             IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) searchQuery = "" }) {
                 Icon(Icons.Outlined.Search, s.searchTerminal, tint = if (searchOpen) Rex.accent else Rex.text)
             }
@@ -514,6 +525,15 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
                     menu = true
                 }) { Icon(Icons.Outlined.MoreVert, "More", tint = Rex.text) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (blockId != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (s.isZh) "浏览 Mac 文件与图片" else "Browse Mac files") },
+                            onClick = {
+                                menu = false
+                                fileBrowserOpen = true
+                            },
+                        )
+                    }
                     DropdownMenuItem(text = { Text(s.searchTerminal) }, onClick = {
                         menu = false
                         searchOpen = true
@@ -738,6 +758,21 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
             onAttach = { attachDialog = true },
             pendingInsertPath = pendingInsertPath,
             onConsumedInsertPath = { pendingInsertPath = null },
+        )
+    }
+
+    if (fileBrowserOpen && blockId != null) {
+        FileBrowserDialog(
+            http = model.http,
+            host = conn,
+            sessionId = sid,
+            blockId = blockId,
+            initialPath = "",
+            onInsertPath = { remotePath ->
+                if (directTyping) directTyping = false
+                pendingInsertPath = remotePath
+            },
+            onDismiss = { fileBrowserOpen = false },
         )
     }
 

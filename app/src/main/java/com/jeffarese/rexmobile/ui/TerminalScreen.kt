@@ -269,6 +269,16 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
         searchQuery = ""
     }
 
+    // Keep phone-sized ownership across tab switches within this screen so switching Tab A -> Tab B -> Tab A
+    // doesn't disown/re-own and trigger a full desktop<->phone SIGWINCH waterfall redraw on every switch.
+    // Release ownership only when leaving TerminalScreen or turning phoneMode off.
+    val ownedTerminals = remember { mutableSetOf<RemoteTerminal>() }
+    DisposableEffect(Unit) {
+        onDispose {
+            ownedTerminals.forEach { it.setPhoneSized(false) }
+            ownedTerminals.clear()
+        }
+    }
     DisposableEffect(terminal) {
         if (terminal != null) {
             viewport.attach(terminal.session)
@@ -279,14 +289,22 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
         onDispose {
             terminal?.let {
                 if (it.view === viewport.terminalView) it.view = null
-                it.setPhoneSized(false)
             }
             model.visibleBlockId = null
         }
     }
     LaunchedEffect(terminal, phoneMode) {
         viewport.mode = if (phoneMode) TerminalViewport.Mode.PHONE else TerminalViewport.Mode.MIRROR
-        terminal?.setPhoneSized(phoneMode)
+        if (phoneMode) {
+            terminal?.let {
+                ownedTerminals.add(it)
+                it.setPhoneSized(true)
+            }
+        } else {
+            ownedTerminals.forEach { it.setPhoneSized(false) }
+            ownedTerminals.clear()
+            terminal?.setPhoneSized(false)
+        }
     }
     val remoteSize = terminal?.remoteSize?.collectAsState()?.value
     LaunchedEffect(remoteSize) { viewport.remoteSize = remoteSize }

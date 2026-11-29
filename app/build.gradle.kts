@@ -21,7 +21,7 @@ val namedHosts: String? = findProperty("rex.defaultHosts") as String?
 val defaultHosts: String = namedHosts ?: localProps.getProperty("rex.defaultHosts", "")
 
 // Where release builds find their updates: the GitHub releases of rex.updateRepo, a public repository.
-val updateRepo: String = localProps.getProperty("rex.updateRepo", "jeffarese/chompy")
+val updateRepo: String = localProps.getProperty("rex.updateRepo", "anilpixel/chompy")
 
 // Release signing comes from keystore.properties (also untracked); without it, release builds use
 // the debug key so a sideloadable APK can still be produced. The play build is signed with the upload
@@ -39,8 +39,8 @@ android {
         applicationId = "com.jeffarese.chompy.cn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.4.9"
+        versionCode = 49
+        versionName = "0.4.10"
         buildConfigField("String", "DEFAULT_HOSTS", "\"${defaultHosts.replace("\"", "")}\"")
         // Only release builds update themselves: others are signed with another key, so couldn't.
         buildConfigField("String", "UPDATE_REPO", "\"\"")
@@ -77,9 +77,8 @@ android {
             buildConfigField("String", "DEFAULT_HOSTS", "\"${namedHosts.orEmpty().replace("\"", "")}\"")
             // scripts/publish-release.sh refuses a version with a suffix.
             if (namedHosts != null) versionNameSuffix = "-hosts"
-            if (signingConfigs.findByName("release") != null) {
-                buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
-            }
+            // Always enable GitHub Releases in-app self-update for release builds from this repo.
+            buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         }
         // For Google Play, as an app bundle (bundlePlay): a release that leaves updating to Play, as Play
         // requires, so it has no updater and can't install apps (src/play/AndroidManifest.xml).

@@ -10,10 +10,13 @@ import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -37,7 +40,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -87,6 +92,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -265,13 +271,13 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
         typingBefore[0] = directTyping
         when {
             directTyping -> {
-                delay(50)
+                // Transfer focus straight to the terminal without dropping the IME first.
                 viewport.showKeyboard()
             }
-            // Back to the message box, which takes the keyboard over rather than closing it.
+            // Back to the message box: hand focus directly from TerminalView to Composer on the
+            // very next frame (without clearFocus/delay) so the keyboard never closes and reopens.
             leaving -> {
-                viewport.terminalView.clearFocus()
-                delay(50)
+                withFrameNanos {}
                 runCatching { composerFocus.requestFocus() }
                 keyboard?.show()
             }
@@ -456,12 +462,20 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
             }
         }
 
-        // Tabs
-        if (windows.isNotEmpty() && !imeVisible && !collapsed) {
+        // Tabs: animate expand/shrink so opening or closing the keyboard never snaps the terminal top.
+        AnimatedVisibility(
+            visible = windows.isNotEmpty() && !imeVisible && !collapsed,
+            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+        ) {
             WindowTabs(windows, win?.windowId, state.blocks, onSelect = { windowId = it }, adding = opening != null, onAdd = ::newTab)
         }
-        if (win != null && win.blocks.size > 1 && !imeVisible && !collapsed) {
-            PaneStrip(win, blockId, state.blocks) { chosenBlock = it }
+        AnimatedVisibility(
+            visible = win != null && win.blocks.size > 1 && !imeVisible && !collapsed,
+            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+        ) {
+            if (win != null) PaneStrip(win, blockId, state.blocks) { chosenBlock = it }
         }
 
         // Terminal
@@ -552,13 +566,19 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let(controls::paste)
             },
-            onToggleTyping = { directTyping = !directTyping },
+            onToggleTyping = {
+                val next = !directTyping
+                if (next) {
+                    // Claim IME focus on TerminalView immediately before Composer animates away.
+                    viewport.showKeyboard()
+                }
+                directTyping = next
+            },
             overlay = commandsOverlay,
             waiting = waiting,
             shell = !agentPane && !isClaude,
             composerFocus = composerFocus,
             onTyped = touched,
-            imeBottomPadding = stableIme.bottomPadding,
         )
     }
 
@@ -729,7 +749,6 @@ internal fun InputPanel(
     shell: Boolean = false,
     composerFocus: FocusRequester? = null,
     onTyped: () -> Unit = {},
-    imeBottomPadding: Dp = rememberStableImeState().bottomPadding,
 ) {
     var draft by remember(blockId) {
         val saved = blockId?.let { model.drafts[it] }.orEmpty()
@@ -822,7 +841,9 @@ internal fun InputPanel(
         DisposableEffect(overlay) { onDispose { overlay.content = null } }
     }
 
-    Column(Modifier.fillMaxWidth().background(Rex.surface).padding(bottom = imeBottomPadding)) {
+    // Use native WindowInsets.imePadding() so the input bar tracks keyboard open/close at 120Hz
+    // with zero lag or dark gap, while top tabs stay debounced via stableIme.visible.
+    Column(Modifier.fillMaxWidth().background(Rex.surface).imePadding().navigationBarsPadding()) {
         HorizontalDivider(thickness = 0.5.dp, color = Rex.divider)
         if (suggestions != null && !suggestionsOver) {
             SlashSuggestions(suggestions, sendEnabled = sendEnabled, expanded = commandsShown, onExpand = toggleCommands, onPick = ::pick)
@@ -852,7 +873,11 @@ internal fun InputPanel(
             onToggleStrip = if (isClaude) ({ model.settings.claudeStripShown.value = !stripShown }) else null,
             enabled = ready,
         )
-        if (!directTyping) {
+        AnimatedVisibility(
+            visible = !directTyping,
+            enter = expandVertically(tween(140)) + fadeIn(tween(120)),
+            exit = shrinkVertically(tween(140)) + fadeOut(tween(100)),
+        ) {
             Composer(
                 draft, ::updateDraft,
                 when {

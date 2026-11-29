@@ -83,6 +83,7 @@ fun AgyBar(
     modelName: String?,
     effort: String?,
     onCycleMode: () -> Unit,
+    onAltM: () -> Unit,
     onCommand: (Suggestion) -> Unit,
     enabled: Boolean = true,
 ) {
@@ -97,6 +98,17 @@ fun AgyBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        // Direct Alt+M send/steer shortcut for agy
+        AgyChip(
+            label = "Alt+M",
+            accent = true,
+            enabled = enabled,
+            mono = true,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onAltM()
+            },
+        )
         // Permission / execution mode chip (tap sends Shift+Tab to cycle agy mode)
         if (!mode.isNullOrBlank()) {
             AgyChip(

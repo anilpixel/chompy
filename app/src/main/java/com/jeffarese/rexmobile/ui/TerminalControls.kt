@@ -78,6 +78,12 @@ class TerminalControls(private val sink: TerminalSink, val modifiers: StickyModi
         sink.key(KeyEvent.KEYCODE_ENTER)
     }
 
+    /** Send a message or command via Alt+M (Antigravity CLI `agy` direct send / steer). */
+    fun submitAltM(text: String) {
+        if (text.isNotEmpty()) sink.paste(text)
+        sink.key(KeyEvent.KEYCODE_M, alt = true)
+    }
+
     fun paste(text: String) = sink.paste(text)
 
     /** Esc, which stops Claude Code's turn. */

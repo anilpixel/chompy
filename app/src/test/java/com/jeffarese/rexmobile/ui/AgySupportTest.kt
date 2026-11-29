@@ -1,5 +1,7 @@
 package com.jeffarese.rexmobile.ui
 
+import android.view.KeyEvent
+import com.jeffarese.rexmobile.terminal.RemoteKey
 import com.jeffarese.rexmobile.terminal.ScreenReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -41,5 +43,11 @@ class AgySupportTest {
 
         val grill = agySlashSuggestions("/gr")
         assertEquals(listOf(Suggestion("/grill-me", "/grill-me ", send = false)), grill)
+    }
+
+    @Test
+    fun encodesAltMAsRemoteKeyForAgy() {
+        val key = remoteKey(KeyEvent.KEYCODE_M, ctrl = false, alt = true, shift = false)
+        assertEquals(RemoteKey("key_m", mods = "alt", text = "", codepoint = 'm'.code), key)
     }
 }

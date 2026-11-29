@@ -912,6 +912,7 @@ internal fun remoteKey(code: Int, ctrl: Boolean, alt: Boolean, shift: Boolean): 
     val base = when {
         code == KeyEvent.KEYCODE_ESCAPE -> RemoteKey.ESCAPE
         code == KeyEvent.KEYCODE_TAB && shift -> RemoteKey.TAB
+        code == KeyEvent.KEYCODE_M && alt -> RemoteKey.letter('m')
         else -> return null
     }
     val mods = listOfNotNull("shift".takeIf { shift }, "ctrl".takeIf { ctrl }, "alt".takeIf { alt }).joinToString("+")
@@ -1072,6 +1073,12 @@ internal fun InputPanel(
         }
         return true
     }
+    /** Paste [text] (if any) and press Alt+M for Antigravity CLI (`agy`) direct send. */
+    fun sendAltM(text: String): Boolean {
+        if (!ready || (text.isNotEmpty() && menuOpen)) return false
+        controls.submitAltM(text)
+        return true
+    }
     // A command that ends the conversation, or Claude itself, waiting for the user to confirm it, and
     // whether it was picked from what the box suggested, which empties the box once it is sent. One
     // picked from every command leaves a message being written where it is.
@@ -1168,6 +1175,11 @@ internal fun InputPanel(
                 modelName = info.value.agyModel,
                 effort = info.value.agyEffort,
                 onCycleMode = { if (sendEnabled) controls.cycleMode() },
+                onAltM = {
+                    if (sendAltM(draft.text) && draft.text.isNotEmpty()) {
+                        updateDraft(TextFieldValue())
+                    }
+                },
                 onCommand = ::pick,
                 enabled = sendEnabled,
             )
@@ -1228,6 +1240,7 @@ internal fun InputPanel(
                 },
                 working, controls,
                 onSend = { text -> if (send(text)) updateDraft(TextFieldValue()) },
+                onAltSend = if (isAgy) ({ text -> if (sendAltM(text)) updateDraft(TextFieldValue()) }) else null,
                 menuOpen = menuOpen,
                 enabled = ready,
                 shell = shell,

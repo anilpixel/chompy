@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -77,6 +78,7 @@ fun Composer(
     working: Boolean,
     controls: TerminalControls,
     onSend: (String) -> Unit,
+    onAltSend: ((String) -> Unit)? = null,
     menuOpen: Boolean = false,
     enabled: Boolean = true,
     shell: Boolean = false,
@@ -137,6 +139,30 @@ fun Composer(
         val text = value.text
         val stop = text.isEmpty() && working
         val held = (text.isNotEmpty() && menuOpen) || !enabled
+        if (onAltSend != null && text.isNotEmpty()) {
+            Box(
+                Modifier
+                    .height(44.dp)
+                    .alpha(if (held) 0.4f else 1f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Rex.accent.copy(alpha = 0.16f))
+                    .border(0.5.dp, Rex.accent.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                    .clickable(enabled = !held) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAltSend(text)
+                    }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "Alt+M",
+                    color = Rex.accent,
+                    fontFamily = Rex.mono,
+                    fontSize = 12.sp,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+        }
         Box(
             Modifier.size(44.dp).alpha(if (held) 0.4f else 1f).clip(CircleShape)
                 .background(

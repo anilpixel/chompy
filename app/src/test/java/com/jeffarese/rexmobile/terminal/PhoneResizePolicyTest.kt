@@ -50,4 +50,11 @@ class PhoneResizePolicyTest {
         val withKeyboard = RemoteSize(columns = 42, rows = 24)
         assertTrue(shouldSendPhoneResize(requested = full, remote = full, target = withKeyboard, force = true))
     }
+
+    @Test
+    fun desktopWidenedRemoteAlwaysResizesBackEvenIfRequestedMatchesTarget() {
+        val phone = RemoteSize(columns = 42, rows = 46)
+        val desktop = RemoteSize(columns = 160, rows = 48)
+        assertTrue(shouldSendPhoneResize(requested = phone, remote = desktop, target = phone, force = false))
+    }
 }

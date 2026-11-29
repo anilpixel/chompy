@@ -64,8 +64,8 @@ object RemoteUploader {
                 }.first()
             } ?: throw IOException("后台上传通道超时")
 
-            // Give the remote login shell a brief moment to initialize before sending stty/base64.
-            delay(400)
+            // Give the remote login shell time to finish rc startup (e.g. macOS oh-my-zsh takes ~0.8s).
+            delay(1_200)
 
             suspend fun writeData(s: String) {
                 host.blockMethod(sessionId, blockId, "write", buildJsonObject { put("data", s) }, timeoutMs = 20_000L)
@@ -74,7 +74,7 @@ object RemoteUploader {
             val marker = "__CHOMPY_EOF_${System.currentTimeMillis()}__"
             val header = buildHeaderCommand(remotePath, marker)
             writeData(header)
-            delay(100)
+            delay(250)
 
             var sent = 0L
             onProgress(UploadProgress(rawName, 0L, sizeBytes))
@@ -95,9 +95,14 @@ object RemoteUploader {
                 }
             }
 
-            writeData("\n$marker\nexit\n")
-            // Allow base64 decoder to flush and close the file cleanly before closing the window.
-            delay(350)
+            writeData("\n$marker\n")
+            // Wait until `exec /bin/sh` finishes decoding, flushing, and exits cleanly before closing the window.
+            val exited = withTimeoutOrNull(15_000L) {
+                host.state.first { st -> st.blocks[blockId]?.exited == true }
+            }
+            if (exited == null) {
+                throw IOException("上传落盘超时，请重试")
+            }
             remotePath
         } catch (e: CancellationException) {
             throw e
@@ -142,7 +147,9 @@ object RemoteUploader {
 
     internal fun buildHeaderCommand(remotePath: String, marker: String): String {
         val escapedPath = remotePath.replace("'", "'\\''")
-        return "stty -echo; mkdir -p '$REMOTE_DIR' && (base64 -d 2>/dev/null || base64 -D) <<'$marker' > '$escapedPath'\n"
+        // exec /bin/sh bypasses interactive zsh zle/syntax-highlighting overhead, reads base64
+        // lines until [marker], decodes to [remotePath], and exits immediately (firing child_exited).
+        return "stty -echo 2>/dev/null; exec /bin/sh -c 'mkdir -p \"\$1\" && awk -v m=\"\$2\" '\''{sub(/\\r\$/, \"\")} \$0==m{exit} {print}'\'' | (base64 -d 2>/dev/null || base64 -D) > \"\$3\"' _ '$REMOTE_DIR' '$marker' '$escapedPath'\n"
     }
 
     internal fun wrapLines(text: String, width: Int): String {

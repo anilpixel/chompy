@@ -84,6 +84,10 @@ internal fun shouldSendPhoneResize(
 ): Boolean {
     if (force) return true
     if (remote == target && (requested == null || requested == target)) return false
+    // If the server's actual column width differs from the phone's width (e.g. desktop Rex took
+    // over and widened the block to 160 cols), always resize back even if requestedSize still
+    // holds an older phone-width request.
+    if (remote != null && remote.columns != target.columns) return true
     val current = requested ?: remote ?: return true
     if (target.columns != current.columns) return true
     // Same columns: skip any shrink (keyboard open / bar open) and small chrome-only expansions.
@@ -220,6 +224,7 @@ class RemoteTerminal(
             this@RemoteTerminal.shown = shown
             if (!shown) return
             flush()
+            reclaimIfWidened()
             if (unread) {
                 // Output came while the app was away: read the screen at once, so a prompt still on it stays shown.
                 unread = false
@@ -455,14 +460,33 @@ class RemoteTerminal(
         if (!_phoneSized.value || paused) return
         inOrder {
             runCatching { host.ownBlock(sessionId, blockId) }
-            // Only resize on reconnect if the server's actual size truly differs beyond the UI chrome
-            // tolerance (e.g. desktop took it over and widened columns), never forcing a redundant resize.
+            // Query the server's real current PTY size rather than trusting a stale cached
+            // _remoteSize from before pause/disconnect: if desktop Rex widened the block while we
+            // were away, we must resize it back to phone width; if it stayed at phone width, we
+            // skip resizing to avoid a waterfall redraw.
+            val actual = runCatching { readSize() }.getOrNull()
             withContext(Dispatchers.Main) {
+                if (actual != null) {
+                    _remoteSize.value = actual
+                    if (requestedSize != null && requestedSize!!.columns != actual.columns) {
+                        requestedSize = null
+                    }
+                }
                 val target = peakViewSize ?: lastViewSize ?: return@withContext
                 if (shouldSendPhoneResize(requested = null, remote = _remoteSize.value, target = target, force = false)) {
-                    requestPhoneSize(force = false, explicitTarget = target)
+                    requestPhoneSize(force = true, explicitTarget = target)
                 }
             }
+        }
+    }
+
+    /** If desktop Rex widened this phone-sized block while we stayed in foreground, reclaim it on user return/input. */
+    private fun reclaimIfWidened() {
+        if (!_phoneSized.value || paused) return
+        val remote = _remoteSize.value ?: return
+        val target = peakViewSize ?: lastViewSize ?: return
+        if (remote.columns != target.columns) {
+            if (Looper.myLooper() == Looper.getMainLooper()) reclaim() else main.post { reclaim() }
         }
     }
 
@@ -903,6 +927,9 @@ class RemoteTerminal(
     private fun setRemoteSize(cols: Int, rows: Int) {
         session.setRemoteSize(cols, rows)
         _remoteSize.value = RemoteSize(cols, rows)
+        if (requestedSize != null && requestedSize!!.columns != cols) {
+            requestedSize = null
+        }
         view?.onScreenUpdated()
         if (phase == Phase.LIVE) scheduleScreenRead()
     }
@@ -982,6 +1009,7 @@ class RemoteTerminal(
 
     /** Type raw bytes, such as a key's escape sequence. */
     fun typeBytes(bytes: ByteArray) {
+        reclaimIfWidened()
         stopWheel()
         input.offer(InputQueue.Item.Bytes(bytes))
     }
@@ -990,6 +1018,7 @@ class RemoteTerminal(
 
     /** Paste text the way the program expects pastes, such as with bracketed paste. */
     fun paste(text: String) {
+        reclaimIfWidened()
         stopWheel()
         input.offer(InputQueue.Item.Paste(text))
     }
@@ -1000,6 +1029,7 @@ class RemoteTerminal(
      * the form they asked for.
      */
     fun sendKey(key: RemoteKey) {
+        reclaimIfWidened()
         stopWheel()
         input.offer(InputQueue.Item.Key(key))
     }
@@ -1357,7 +1387,7 @@ class RemoteTerminal(
         inOrder {
             if (on) {
                 runCatching { host.ownBlock(sessionId, blockId) }
-                withContext(Dispatchers.Main) { requestPhoneSize() }
+                withContext(Dispatchers.Main) { requestPhoneSize(force = true) }
             } else {
                 host.disownBlock(sessionId, blockId)
             }

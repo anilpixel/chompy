@@ -30,9 +30,10 @@ class RemoteUploaderTest {
     @Test
     fun buildsSafeCrossPlatformHeaderCommand() {
         val cmd = RemoteUploader.buildHeaderCommand("/tmp/chompy-uploads/test.png", "__EOF__")
-        assertTrue(cmd.startsWith("stty -echo; mkdir -p '/tmp/chompy-uploads'"))
+        assertTrue(cmd.startsWith("stty -echo 2>/dev/null; exec /bin/sh -c"))
         assertTrue(cmd.contains("base64 -d 2>/dev/null || base64 -D"))
-        assertTrue(cmd.contains("<<'__EOF__'"))
+        assertTrue(cmd.contains("'__EOF__'"))
+        assertTrue(cmd.contains("'/tmp/chompy-uploads/test.png'"))
         assertTrue(cmd.endsWith("\n"))
     }
 }

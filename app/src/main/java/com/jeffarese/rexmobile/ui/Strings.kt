@@ -59,6 +59,13 @@ data class AppStrings(
     val insert: String,
     val send: String,
     val noSnippets: String,
+    // Attachments
+    val attachFile: String,
+    val pickPhotoVideo: String,
+    val pickAnyFile: String,
+    val uploading: String,
+    val uploadFailed: String,
+    val uploaded: String,
 )
 
 private val EN_STRINGS = AppStrings(
@@ -112,6 +119,12 @@ private val EN_STRINGS = AppStrings(
     insert = "Fill",
     send = "Send",
     noSnippets = "No snippets yet. Tap + to add one.",
+    attachFile = "Attach photo, video or file",
+    pickPhotoVideo = "Photo or video",
+    pickAnyFile = "Any file",
+    uploading = "Uploading",
+    uploadFailed = "Upload failed",
+    uploaded = "Uploaded",
 )
 
 private val ZH_STRINGS = AppStrings(
@@ -165,6 +178,12 @@ private val ZH_STRINGS = AppStrings(
     insert = "填入",
     send = "发送",
     noSnippets = "暂无快捷指令，点击右上角 + 添加。",
+    attachFile = "上传图片、视频或文件",
+    pickPhotoVideo = "图片 / 视频（相册）",
+    pickAnyFile = "任意文件（文档/日志/压缩包）",
+    uploading = "正在上传",
+    uploadFailed = "上传失败",
+    uploaded = "已上传",
 )
 
 val LocalStrings = compositionLocalOf { EN_STRINGS }

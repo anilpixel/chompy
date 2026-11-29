@@ -4,11 +4,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -81,6 +85,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
@@ -139,7 +144,9 @@ import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
 import com.jeffarese.rexmobile.model.SnippetStore
+import com.jeffarese.rexmobile.terminal.RemoteUploader
 import com.jeffarese.rexmobile.terminal.SearchMatch
+import com.jeffarese.rexmobile.terminal.UploadProgress
 import com.jeffarese.rexmobile.terminal.searchTerminal
 import com.jeffarese.rexmobile.model.KeepScreenOn
 import com.jeffarese.rexmobile.rex.ProgramStatus
@@ -220,6 +227,33 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     val cjkFontStyle by settings.cjkFontStyle.flow.collectAsState()
     val lineHeightScale by settings.lineHeightScale.flow.collectAsState()
     val s = LocalStrings.current
+    var attachDialog by remember { mutableStateOf(false) }
+    var uploadProgress by remember { mutableStateOf<UploadProgress?>(null) }
+    var uploadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var pendingInsertPath by remember { mutableStateOf<String?>(null) }
+    fun startUpload(uri: Uri?) {
+        if (uri == null) return
+        uploadJob?.cancel()
+        uploadJob = scope.launch {
+            try {
+                val remotePath = RemoteUploader.upload(context.contentResolver, uri, conn, sid) { p ->
+                    uploadProgress = p
+                }
+                uploadProgress = null
+                if (directTyping) directTyping = false
+                pendingInsertPath = remotePath
+                Toast.makeText(context, "${s.uploaded}: $remotePath", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                uploadProgress = null
+            } catch (e: Exception) {
+                uploadProgress = null
+                Toast.makeText(context, "${s.uploadFailed}: ${e.message ?: "unknown"}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val pickVisualMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> startUpload(uri) }
+    val pickAnyFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> startUpload(uri) }
+    DisposableEffect(Unit) { onDispose { uploadJob?.cancel() } }
     val viewport = remember {
         TerminalViewport(context, RexFonts.terminal(context, cjkFontStyle), RexFonts.terminalBold(context, cjkFontStyle)).apply {
             phoneTextSize = settings.textSizePx.value
@@ -692,6 +726,49 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
             shell = !agentPane && !isClaude,
             composerFocus = composerFocus,
             onTyped = touched,
+            uploadProgress = uploadProgress,
+            onCancelUpload = { uploadJob?.cancel(); uploadProgress = null },
+            onAttach = { attachDialog = true },
+            pendingInsertPath = pendingInsertPath,
+            onConsumedInsertPath = { pendingInsertPath = null },
+        )
+    }
+
+    if (attachDialog) {
+        AlertDialog(
+            onDismissRequest = { attachDialog = false },
+            containerColor = Rex.surface,
+            titleContentColor = Rex.text,
+            title = { Text(s.attachFile, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rex.bg)
+                            .clickable {
+                                attachDialog = false
+                                pickVisualMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            }
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(s.pickPhotoVideo, color = Rex.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rex.bg)
+                            .clickable {
+                                attachDialog = false
+                                pickAnyFile.launch(arrayOf("*/*"))
+                            }
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(s.pickAnyFile, color = Rex.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { attachDialog = false }) { Text(s.cancel, color = Rex.textDim) }
+            },
         )
     }
 
@@ -862,6 +939,11 @@ internal fun InputPanel(
     shell: Boolean = false,
     composerFocus: FocusRequester? = null,
     onTyped: () -> Unit = {},
+    uploadProgress: UploadProgress? = null,
+    onCancelUpload: () -> Unit = {},
+    onAttach: (() -> Unit)? = null,
+    pendingInsertPath: String? = null,
+    onConsumedInsertPath: () -> Unit = {},
 ) {
     var draft by remember(blockId) {
         val saved = blockId?.let { model.drafts[it] }.orEmpty()
@@ -873,6 +955,12 @@ internal fun InputPanel(
         if (blockId != null) {
             if (v.text.isEmpty()) model.drafts.remove(blockId) else model.drafts[blockId] = v.text
         }
+    }
+    LaunchedEffect(pendingInsertPath) {
+        val path = pendingInsertPath ?: return@LaunchedEffect
+        val merged = if (draft.text.isEmpty()) "$path " else "${draft.text.trimEnd()} $path "
+        updateDraft(TextFieldValue(merged, TextRange(merged.length)))
+        onConsumedInsertPath()
     }
     // While a menu is on screen its Enter (and Shift+Tab) answers it, so what would send them waits,
     // except when the highlighted option is one the user answers in words, such as "Type something.".
@@ -956,8 +1044,38 @@ internal fun InputPanel(
 
     // Use native WindowInsets.imePadding() so the input bar tracks keyboard open/close at 120Hz
     // with zero lag or dark gap, while top tabs stay debounced via stableIme.visible.
+    val strings = LocalStrings.current
     Column(Modifier.fillMaxWidth().background(Rex.surface).imePadding().navigationBarsPadding()) {
         HorizontalDivider(thickness = 0.5.dp, color = Rex.divider)
+        AnimatedVisibility(
+            visible = uploadProgress != null,
+            enter = expandVertically(tween(150)) + fadeIn(tween(120)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(100)),
+        ) {
+            uploadProgress?.let { p ->
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${strings.uploading} ${p.fileName} (${(p.fraction * 100).toInt()}%)",
+                            color = Rex.text,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onCancelUpload, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Outlined.Close, strings.cancel, tint = Rex.textDim, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { p.fraction },
+                        color = Rex.accent,
+                        trackColor = Rex.divider,
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                    )
+                }
+            }
+        }
         if (suggestions != null && !suggestionsOver) {
             SlashSuggestions(suggestions, sendEnabled = sendEnabled, expanded = commandsShown, onExpand = toggleCommands, onPick = ::pick)
         } else if (isClaude && stripShown) {
@@ -1000,6 +1118,7 @@ internal fun InputPanel(
             stripShown = stripShown,
             onToggleStrip = if (isClaude) ({ model.settings.claudeStripShown.value = !stripShown }) else null,
             onOpenSnippets = { snippetsOpen = true },
+            onAttach = onAttach,
             enabled = ready,
         )
         AnimatedVisibility(

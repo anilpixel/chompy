@@ -57,4 +57,10 @@ class PhoneResizePolicyTest {
         val desktop = RemoteSize(columns = 160, rows = 48)
         assertTrue(shouldSendPhoneResize(requested = phone, remote = desktop, target = phone, force = false))
     }
+
+    @Test
+    fun unknownRemoteSizeDoesNotBlindlyResize() {
+        val phone = RemoteSize(columns = 42, rows = 46)
+        assertFalse(shouldSendPhoneResize(requested = null, remote = null, target = phone, force = false))
+    }
 }

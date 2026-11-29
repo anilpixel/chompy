@@ -74,7 +74,7 @@ data class RemoteSize(val columns: Int, val rows: Int)
  * - [target.rows] grew significantly (> [UI_CHROME_ROW_TOLERANCE], e.g. initially opened while
  *   the keyboard was up and later dismissed to full height).
  */
-internal const val UI_CHROME_ROW_TOLERANCE = 8
+internal const val UI_CHROME_ROW_TOLERANCE = 16
 
 internal fun shouldSendPhoneResize(
     requested: RemoteSize?,
@@ -83,14 +83,18 @@ internal fun shouldSendPhoneResize(
     force: Boolean,
 ): Boolean {
     if (force) return true
+    // Never blindly resize when we don't know the server's real size yet — wait for readSize()
+    // or the stream's initial resize message so opening/reconnecting a tab that is already
+    // phone-sized never triggers a redundant SIGWINCH waterfall redraw.
+    if (remote == null) return false
     if (remote == target && (requested == null || requested == target)) return false
     // If the server's actual column width differs from the phone's width (e.g. desktop Rex took
     // over and widened the block to 160 cols), always resize back even if requestedSize still
     // holds an older phone-width request.
-    if (remote != null && remote.columns != target.columns) return true
-    val current = requested ?: remote ?: return true
+    if (remote.columns != target.columns) return true
+    val current = requested ?: remote
     if (target.columns != current.columns) return true
-    // Same columns: skip any shrink (keyboard open / bar open) and small chrome-only expansions.
+    // Same columns: skip any shrink (keyboard open / bar open) and UI chrome height variations.
     return target.rows - current.rows > UI_CHROME_ROW_TOLERANCE
 }
 
@@ -474,7 +478,7 @@ class RemoteTerminal(
                 }
                 val target = peakViewSize ?: lastViewSize ?: return@withContext
                 if (shouldSendPhoneResize(requested = null, remote = _remoteSize.value, target = target, force = false)) {
-                    requestPhoneSize(force = true, explicitTarget = target)
+                    requestPhoneSize(force = false, explicitTarget = target)
                 }
             }
         }
@@ -925,6 +929,7 @@ class RemoteTerminal(
     }
 
     private fun setRemoteSize(cols: Int, rows: Int) {
+        val wasUnknown = _remoteSize.value == null
         session.setRemoteSize(cols, rows)
         _remoteSize.value = RemoteSize(cols, rows)
         if (requestedSize != null && requestedSize!!.columns != cols) {
@@ -932,6 +937,14 @@ class RemoteTerminal(
         }
         view?.onScreenUpdated()
         if (phase == Phase.LIVE) scheduleScreenRead()
+        // If this is the very first size report from the stream (before readSize returned) and
+        // the block is at desktop width while we're actively showing it in phone mode, resize once.
+        if (wasUnknown && _phoneSized.value && !paused && shown) {
+            val target = peakViewSize ?: lastViewSize
+            if (target != null && shouldSendPhoneResize(requestedSize, _remoteSize.value, target, force = false)) {
+                requestPhoneSize(force = false, explicitTarget = target)
+            }
+        }
     }
 
     /** The colors to show: the app theme's, else the Mac's, else null for the emulator's own. Main thread only. */
@@ -1387,7 +1400,19 @@ class RemoteTerminal(
         inOrder {
             if (on) {
                 runCatching { host.ownBlock(sessionId, blockId) }
-                withContext(Dispatchers.Main) { requestPhoneSize(force = true) }
+                // Check the server's actual current size before resizing: if the block is already
+                // at phone width (e.g. after app restart or opening an already phone-sized tab),
+                // sending a redundant resize would trigger SIGWINCH and a full waterfall redraw.
+                val actual = runCatching { readSize() }.getOrNull()
+                withContext(Dispatchers.Main) {
+                    if (actual != null) {
+                        _remoteSize.value = actual
+                        if (requestedSize != null && requestedSize!!.columns != actual.columns) {
+                            requestedSize = null
+                        }
+                    }
+                    requestPhoneSize(force = false)
+                }
             } else {
                 host.disownBlock(sessionId, blockId)
             }
@@ -1409,7 +1434,14 @@ class RemoteTerminal(
         phoneResizeJob?.cancel()
         phoneResizeJob = scope.launch(Dispatchers.Default) {
             delay(350)
-            if (!shouldSendPhoneResize(requestedSize, _remoteSize.value, size, force)) return@launch
+            var remote = _remoteSize.value
+            if (remote == null && !force) {
+                remote = runCatching { readSize() }.getOrNull()
+                if (remote != null) {
+                    withContext(Dispatchers.Main) { _remoteSize.value = remote }
+                }
+            }
+            if (!shouldSendPhoneResize(requestedSize, remote, size, force)) return@launch
             requestedSize = size
             runCatching {
                 host.blockMethod(sessionId, blockId, "resize", buildJsonObject {

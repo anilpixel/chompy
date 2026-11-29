@@ -110,6 +110,7 @@ fun FileBrowserDialog(
     sessionId: String,
     blockId: String,
     initialPath: String = "",
+    initialFilePath: String? = null,
     onInsertPath: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -127,6 +128,7 @@ fun FileBrowserDialog(
     var downloadProgress by remember { mutableStateOf<DownloadProgress?>(null) }
     var preview by remember { mutableStateOf<PreviewState?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
+    var openedInitialFile by remember(initialFilePath) { mutableStateOf(false) }
 
     fun loadDirectory(targetPath: String) {
         currentPath = targetPath
@@ -205,6 +207,14 @@ fun FileBrowserDialog(
                 downloadProgress = null
                 errorMsg = (if (isZh) "打开失败：" else "Failed to open: ") + (e.message ?: "error")
             }
+        }
+    }
+
+    LaunchedEffect(initialFilePath) {
+        if (!initialFilePath.isNullOrBlank() && !openedInitialFile) {
+            openedInitialFile = true
+            val name = initialFilePath.substringAfterLast('/').ifBlank { initialFilePath }
+            openRemoteFile(initialFilePath, name)
         }
     }
 

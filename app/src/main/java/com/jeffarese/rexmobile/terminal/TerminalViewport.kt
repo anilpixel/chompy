@@ -16,6 +16,8 @@ import com.jeffarese.rexmobile.terminal.emulator.Keys
 import com.jeffarese.rexmobile.terminal.emulator.TerminalSession
 import com.jeffarese.rexmobile.terminal.view.TerminalView
 import com.jeffarese.rexmobile.terminal.view.TerminalViewClient
+import com.jeffarese.rexmobile.ui.ScreenTarget
+import com.jeffarese.rexmobile.ui.detectTargetAt
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -62,6 +64,8 @@ class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typef
 
     var onPhoneTextSizeChanged: (Int) -> Unit = {}
     var onTap: () -> Unit = {}
+    /** Called when the user taps directly on a URL or Mac file path in the terminal. Return true to consume the tap. */
+    var onTapTarget: ((ScreenTarget) -> Boolean)? = null
 
     /** Called for each key or character typed into the terminal, from a keyboard of either kind. */
     var onTyped: () -> Unit = {}
@@ -332,7 +336,46 @@ class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typef
 
     private inner class ViewClient : TerminalViewClient {
         override fun onScale(scale: Float): Float = 1f
-        override fun onSingleTapUp(e: MotionEvent) = onTap()
+        override fun onSingleTapUp(e: MotionEvent) {
+            val handler = onTapTarget
+            if (handler != null) {
+                val target = detectTappedTarget(e)
+                if (target != null && handler(target)) return
+            }
+            onTap()
+        }
+
+        private fun detectTappedTarget(e: MotionEvent): ScreenTarget? {
+            val emu = terminalView.currentSession?.emulator ?: return null
+            val screen = emu.screen ?: return null
+            val cell = terminalView.getColumnAndRow(e, true)
+            val col = cell[0].coerceIn(0, max(0, emu.mColumns - 1))
+            val minRow = -screen.activeTranscriptRows
+            val maxRow = emu.mRows - 1
+            val tappedRow = cell[1]
+            if (tappedRow < minRow || tappedRow > maxRow) return null
+
+            var startRow = tappedRow
+            while (startRow > minRow && tappedRow - startRow < 6 && screen.getLineWrap(startRow - 1)) {
+                startRow--
+            }
+            var endRow = tappedRow
+            while (endRow < maxRow && endRow - tappedRow < 6 && screen.getLineWrap(endRow)) {
+                endRow++
+            }
+            val sb = StringBuilder()
+            var charOffset = -1
+            for (r in startRow..endRow) {
+                val rowText = screen.getSelectedText(0, r, emu.mColumns - 1, r)
+                if (r == tappedRow) {
+                    val before = if (col > 0) screen.getSelectedText(0, r, col - 1, r) else ""
+                    charOffset = sb.length + before.length
+                }
+                sb.append(rowText)
+            }
+            if (charOffset < 0) return null
+            return detectTargetAt(sb.toString(), charOffset)
+        }
         override fun shouldBackButtonBeMappedToEscape() = false
         override fun shouldEnforceCharBasedInput() = false
         override fun shouldUseCtrlSpaceWorkaround() = false

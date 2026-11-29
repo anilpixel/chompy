@@ -203,8 +203,8 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     val headerCollapsed by settings.terminalHeaderCollapsed.flow.collectAsState()
     var directTyping by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var menuLinks by remember { mutableStateOf(emptyList<String>()) }
-    var linksDialog by remember { mutableStateOf<List<String>?>(null) }
+    var menuLinks by remember { mutableStateOf(emptyList<ScreenTarget>()) }
+    var linksDialog by remember { mutableStateOf<List<ScreenTarget>?>(null) }
     var confirmClosePane by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -230,21 +230,21 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     val s = LocalStrings.current
     var attachDialog by remember { mutableStateOf(false) }
     var fileBrowserOpen by remember { mutableStateOf(false) }
+    var fileBrowserInitialFile by remember { mutableStateOf<String?>(null) }
     var uploadProgress by remember { mutableStateOf<UploadProgress?>(null) }
     var uploadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var pendingInsertPath by remember { mutableStateOf<String?>(null) }
     fun startUpload(uri: Uri?) {
+        val bid = blockId ?: return
         if (uri == null) return
         uploadJob?.cancel()
         uploadJob = scope.launch {
             try {
-                val remotePath = RemoteUploader.upload(context.contentResolver, uri, conn, sid) { p ->
+                val uploadedName = RemoteUploader.upload(context, model.http, uri, conn, sid, bid) { p ->
                     uploadProgress = p
                 }
                 uploadProgress = null
-                if (directTyping) directTyping = false
-                pendingInsertPath = remotePath
-                Toast.makeText(context, "${s.uploaded}: $remotePath", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "${s.uploaded}: $uploadedName", Toast.LENGTH_SHORT).show()
             } catch (e: CancellationException) {
                 uploadProgress = null
             } catch (e: Exception) {
@@ -346,6 +346,25 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     val modifiers = remember { StickyModifiers() }
     viewport.onModifiersConsumed = { modifiers.clear() }
     viewport.onTap = { if (directTyping) viewport.showKeyboard() }
+    viewport.onTapTarget = { target ->
+        when (target) {
+            is ScreenTarget.WebUrl -> {
+                runCatching {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(target.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                true
+            }
+            is ScreenTarget.FilePath -> {
+                if (blockId != null) {
+                    fileBrowserInitialFile = target.path
+                    fileBrowserOpen = true
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
     // Esc from a hardware keyboard goes to the server as a key, encoded for the program's keyboard mode.
     viewport.onRemoteKey = terminal?.let { t -> { key: RemoteKey -> t.sendKey(key) } }
     LaunchedEffect(modifiers) {
@@ -768,11 +787,15 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
             sessionId = sid,
             blockId = blockId,
             initialPath = "",
+            initialFilePath = fileBrowserInitialFile,
             onInsertPath = { remotePath ->
                 if (directTyping) directTyping = false
                 pendingInsertPath = remotePath
             },
-            onDismiss = { fileBrowserOpen = false },
+            onDismiss = {
+                fileBrowserOpen = false
+                fileBrowserInitialFile = null
+            },
         )
     }
 
@@ -814,7 +837,19 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
         )
     }
 
-    linksDialog?.let { links -> LinksDialog(links, context, onDismiss = { linksDialog = null }) }
+    linksDialog?.let { links ->
+        LinksDialog(
+            targets = links,
+            context = context,
+            onOpenFile = { fileTarget ->
+                if (blockId != null) {
+                    fileBrowserInitialFile = fileTarget.path
+                    fileBrowserOpen = true
+                }
+            },
+            onDismiss = { linksDialog = null },
+        )
+    }
 
     if (confirmClosePane && blockId != null) {
         AlertDialog(
@@ -883,12 +918,12 @@ internal fun remoteKey(code: Int, ctrl: Boolean, alt: Boolean, shift: Boolean): 
     return base.copy(mods = mods, text = if (mods.isEmpty()) base.text else "")
 }
 
-/** Links in the terminal's text and history, newest first. */
-private fun screenLinks(terminal: RemoteTerminal): List<String> {
+/** Links and Mac file paths in the terminal's text and history, newest first. */
+private fun screenLinks(terminal: RemoteTerminal): List<ScreenTarget> {
     val emu = terminal.session.emulator ?: return emptyList()
     val screen = emu.screen
     val text = screen.getSelectedText(0, -screen.activeTranscriptRows, emu.mColumns, emu.mRows, true, false)
-    return findLinks(text.lines(), emu.mColumns)
+    return findScreenTargets(text.lines(), emu.mColumns)
 }
 
 /**

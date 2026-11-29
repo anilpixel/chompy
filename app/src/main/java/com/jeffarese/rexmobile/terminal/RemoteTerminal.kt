@@ -431,7 +431,10 @@ class RemoteTerminal(
         syncJob?.cancel()
         earlyJob?.cancel()
         stream.pause()
-        return if (_phoneSized.value) inOrder { host.disownBlock(sessionId, blockId) } else null
+        // Keep phone-sized ownership while paused/away instead of disowning back to desktop width;
+        // otherwise every background pause + resume bounces 42 cols -> 160 cols -> 42 cols and
+        // triggers a full SIGWINCH waterfall redraw of the entire conversation history.
+        return null
     }
 
     /** Stream again after [pause], taking a phone-sized block back. Main thread only. */
@@ -452,12 +455,12 @@ class RemoteTerminal(
         if (!_phoneSized.value || paused) return
         inOrder {
             runCatching { host.ownBlock(sessionId, blockId) }
-            // Only resize if the server's actual size differs from our stable phone size (using peak rows
-            // so returning while the keyboard is open never shrinks the remote PTY and triggers a redraw).
+            // Only resize on reconnect if the server's actual size truly differs beyond the UI chrome
+            // tolerance (e.g. desktop took it over and widened columns), never forcing a redundant resize.
             withContext(Dispatchers.Main) {
                 val target = peakViewSize ?: lastViewSize ?: return@withContext
-                if (_remoteSize.value != target) {
-                    requestPhoneSize(force = true, explicitTarget = target)
+                if (shouldSendPhoneResize(requested = null, remote = _remoteSize.value, target = target, force = false)) {
+                    requestPhoneSize(force = false, explicitTarget = target)
                 }
             }
         }

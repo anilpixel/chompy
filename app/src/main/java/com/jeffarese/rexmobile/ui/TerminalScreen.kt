@@ -385,6 +385,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     // Read the screen narrowly: this composable already redraws for every host state change.
     val info = (terminal?.screenInfo ?: NO_INFO).collectAsState()
     val claudeFooter by remember(info) { derivedStateOf { info.value.claudeMode != null || info.value.claudeEffort != null } }
+    val agyFooter by remember(info) { derivedStateOf { info.value.agyModel != null || info.value.agyMode != null } }
     val interruptible by remember(info) { derivedStateOf { info.value.interruptible } }
     val fullscreen by remember(info) { derivedStateOf { info.value.fullscreen } }
     // After "Chat in main session", Claude's input box holds the note, waiting for a question.
@@ -399,10 +400,15 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     // would resize a phone-sized terminal, and the redraw could bring the footer straight back.
     var footerSeen by remember(blockId) { mutableStateOf(false) }
     LaunchedEffect(blockId, claudeFooter) { if (claudeFooter) footerSeen = true }
+    var agySeen by remember(blockId) { mutableStateOf(false) }
+    LaunchedEffect(blockId, agyFooter) { if (agyFooter) agySeen = true }
 
     val meta = blockId?.let { state.blocks[it] }
     val status = meta?.status
-    val isClaude = programOf(meta).startsWith("claude") || claudeFooter || footerSeen
+    val procName = programOf(meta)
+    val isAgy = procName == "agy" || procName.startsWith("antigravity") ||
+        (meta?.title?.contains("agy", ignoreCase = true) == true) || agyFooter || agySeen
+    val isClaude = !isAgy && (procName.startsWith("claude") || claudeFooter || footerSeen)
     // Only while connected is the status and screen read current: a dropped connection leaves them as they were.
     val live = state.status == ConnStatus.ONLINE && streamState == StreamState.LIVE
     val working = agentWorking(live, status?.state, interruptible)
@@ -448,7 +454,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
         !live || syncing -> "Waiting for the connection…"
         else -> null
     }
-    val agentPane = programOf(meta).startsWith("claude") || meta?.statuses?.isNotEmpty() == true
+    val agentPane = isClaude || isAgy || meta?.statuses?.isNotEmpty() == true
 
     Column(
         // Any touch on the screen counts, the terminal's included: seen on its way down, and left for what it lands on.
@@ -702,6 +708,7 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
             controls = controls,
             info = info,
             isClaude = isClaude,
+            isAgy = isAgy,
             working = working,
             directTyping = directTyping,
             hint = when {
@@ -929,6 +936,7 @@ internal fun InputPanel(
     controls: TerminalControls,
     info: State<ScreenInfo>,
     isClaude: Boolean,
+    isAgy: Boolean = false,
     working: Boolean,
     directTyping: Boolean,
     hint: String,
@@ -1002,9 +1010,14 @@ internal fun InputPanel(
     val stripItems by model.settings.stripItems.flow.collectAsState()
     val strip = remember(stripItems) { stripItems?.filter { it in STRIP_IDS } ?: DEFAULT_STRIP }
     var allCommands by remember(blockId) { mutableStateOf(false) }
-    val suggestions = if (isClaude && !directTyping) slashSuggestions(draft.text) else null
+    val suggestions = when {
+        directTyping -> null
+        isAgy -> agySlashSuggestions(draft.text)
+        isClaude -> slashSuggestions(draft.text)
+        else -> null
+    }
     // A command being typed brings its suggestions up even while the strip is hidden.
-    val commandsShown = allCommands && isClaude && !directTyping && (stripShown || suggestions != null)
+    val commandsShown = allCommands && (isClaude || isAgy) && !directTyping && (stripShown || suggestions != null)
     BackHandler(commandsShown) { allCommands = false }
     val sendEnabled = !menuOpen && ready
     fun command(text: String) {
@@ -1025,7 +1038,8 @@ internal fun InputPanel(
         val panel: (@Composable () -> Unit)? = if (!commandsShown && !suggestionsOver) null else {
             {
                 Column {
-                    if (commandsShown) CommandPanel(suggestions ?: ALL_COMMANDS, sendEnabled = sendEnabled, onPick = { s ->
+                    val fallbackAll = if (isAgy) AGY_COMMANDS.map { Suggestion("/${it.name}", if (it.takesArgs) "/${it.name} " else "/${it.name}", send = !it.takesArgs) } else ALL_COMMANDS
+                    if (commandsShown) CommandPanel(suggestions ?: fallbackAll, sendEnabled = sendEnabled, onPick = { s ->
                         allCommands = false
                         pick(s)
                     })
@@ -1078,6 +1092,15 @@ internal fun InputPanel(
         }
         if (suggestions != null && !suggestionsOver) {
             SlashSuggestions(suggestions, sendEnabled = sendEnabled, expanded = commandsShown, onExpand = toggleCommands, onPick = ::pick)
+        } else if (isAgy && stripShown) {
+            AgyBar(
+                mode = info.value.agyMode,
+                modelName = info.value.agyModel,
+                effort = info.value.agyEffort,
+                onCycleMode = { if (sendEnabled) controls.cycleMode() },
+                onCommand = ::pick,
+                enabled = sendEnabled,
+            )
         } else if (isClaude && stripShown) {
             val covered = info.value.prompt != null
             ClaudeBar(
@@ -1116,7 +1139,7 @@ internal fun InputPanel(
         KeyBar(
             controls, directTyping, onPaste, onToggleTyping, shiftTab = !(isClaude && stripShown && STRIP_MODE in strip), keys = keys,
             stripShown = stripShown,
-            onToggleStrip = if (isClaude) ({ model.settings.claudeStripShown.value = !stripShown }) else null,
+            onToggleStrip = if (isClaude || isAgy) ({ model.settings.claudeStripShown.value = !stripShown }) else null,
             onOpenSnippets = { snippetsOpen = true },
             onAttach = onAttach,
             enabled = ready,

@@ -12,7 +12,13 @@ data class ScreenInfo(
     val claudeMode: String? = null,
     /** Claude Code's effort level from its footer, such as "high"; null if none shows. */
     val claudeEffort: String? = null,
-    /** True while the screen offers to interrupt the program, as Claude Code's "esc to interrupt". */
+    /** Antigravity CLI (`agy`) footer mode, e.g. "auto", "plan". */
+    val agyMode: String? = null,
+    /** Antigravity CLI (`agy`) active model, e.g. "Gemini 4 Neon". */
+    val agyModel: String? = null,
+    /** Antigravity CLI (`agy`) effort level, e.g. "medium", "high". */
+    val agyEffort: String? = null,
+    /** True while the screen offers to interrupt the program, as Claude Code's "esc to interrupt" or agy's "esc to cancel". */
     val interruptible: Boolean = false,
     /** What is typed in Claude Code's input box, less the dimmed suggestion it shows in an empty one; null if no box shows. */
     val claudeInput: String? = null,
@@ -377,16 +383,48 @@ object ScreenReader {
         val footer = rows.subList(0, end + 1).filter { !it.blank }.takeLast(3).map { it.text }.asReversed()
         val yesNoLine = cursorLine?.replace('\u00a0', ' ') ?: rows.getOrNull(cursorRow)?.text
         val fyi = box?.let { fyiOf(lines, rows, it.first, columns, style = style) }
+        val agyFooter = footer.firstNotNullOfOrNull(::parseAgyFooter)
         return ScreenInfo(
             prompt = readPreviewQuestion(lines, rows, style) ?: readMenu(rows, style) ?: yesNoLine?.let(::readYesNo),
             claudeMode = footer.firstNotNullOfOrNull(::modeOf),
             claudeEffort = effortOf(rows.map { it.text }, bottom, footer),
-            interruptible = bottom.any { it.contains("esc to interrupt", ignoreCase = true) || SPINNER.matches(it) },
+            agyMode = agyFooter?.first,
+            agyModel = agyFooter?.second,
+            agyEffort = agyFooter?.third,
+            interruptible = bottom.any {
+                it.contains("esc to interrupt", ignoreCase = true) ||
+                    it.contains("esc to cancel", ignoreCase = true) ||
+                    SPINNER.matches(it)
+            },
             claudeInput = box?.let { inputOf(rows, it, style) },
             fyi = fyi,
             survey = box?.let { surveyOf(rows, fyi?.screenRow ?: it.first, style) },
         )
     }
+
+    /**
+     * Parses Antigravity CLI (`agy`) footer status lines such as:
+     * `esc to cancel       auto · Gemini 4 Neon · medium`
+     * `auto · Gemini 4 Neon · high`
+     * Returns Triple(mode, model, effort), or null if the line doesn't match.
+     */
+    internal fun parseAgyFooter(line: String): Triple<String, String, String?>? {
+        if (!line.contains('·')) return null
+        // Strip leading "esc to cancel" / hint prefix separated by 2+ spaces.
+        val cleaned = line.trim().replace(Regex("""^esc\s+to\s+cancel\s+""", RegexOption.IGNORE_CASE), "")
+        val segment = cleaned.split(Regex("""\s{2,}""")).lastOrNull()?.trim() ?: return null
+        val parts = segment.split('·').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size < 2) return null
+        val mode = parts[0]
+        if (mode.lowercase() !in AGY_MODES) return null
+        val model = parts[1]
+        if (model.length < 3 || model.length > 48) return null
+        val effort = parts.getOrNull(2)?.takeIf { it.lowercase() in AGY_EFFORTS }
+        return Triple(mode, model, effort)
+    }
+
+    private val AGY_MODES = setOf("auto", "plan", "ask", "yolo", "safe", "review", "bypass")
+    private val AGY_EFFORTS = setOf("low", "medium", "high", "max", "extra", "xhigh", "minimal", "none")
 
     /**
      * The cursor's row joined with the rows above it that the emulator wrapped onto the next one, as

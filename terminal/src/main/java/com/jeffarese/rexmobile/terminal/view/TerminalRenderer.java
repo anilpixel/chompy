@@ -13,6 +13,7 @@ import com.jeffarese.rexmobile.terminal.emulator.TerminalRow;
 import com.jeffarese.rexmobile.terminal.emulator.TextStyle;
 
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Renderer of a {@link TerminalEmulator} into a {@link Canvas}.
@@ -24,9 +25,11 @@ public final class TerminalRenderer {
     final int mTextSize;
     final Typeface mTypeface;
     final Typeface mBoldTypeface;
+    final float mLineHeightScale;
     private final Paint mTextPaint = new Paint();
     /** Read-only paint for character width measurement, never mutated by bold/italic runs. */
     private final Paint mMeasurePaint = new Paint();
+    private final Paint mHighlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
@@ -51,13 +54,18 @@ public final class TerminalRenderer {
     private final Path mCurl = new Path();
 
     public TerminalRenderer(int textSize, Typeface typeface) {
-        this(textSize, typeface, null);
+        this(textSize, typeface, null, 1.0f);
     }
 
     public TerminalRenderer(int textSize, Typeface typeface, Typeface boldTypeface) {
+        this(textSize, typeface, boldTypeface, 1.0f);
+    }
+
+    public TerminalRenderer(int textSize, Typeface typeface, Typeface boldTypeface, float lineHeightScale) {
         mTextSize = textSize;
         mTypeface = typeface;
         mBoldTypeface = boldTypeface;
+        mLineHeightScale = Math.max(0.9f, Math.min(1.6f, lineHeightScale));
 
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
@@ -67,9 +75,11 @@ public final class TerminalRenderer {
         mMeasurePaint.setAntiAlias(true);
         mMeasurePaint.setTextSize(textSize);
 
-        mFontLineSpacing = (int) Math.ceil(mMeasurePaint.getFontSpacing());
+        int rawLineSpacing = (int) Math.ceil(mMeasurePaint.getFontSpacing());
+        mFontLineSpacing = Math.max(1, (int) Math.ceil(rawLineSpacing * mLineHeightScale));
+        int extraLeading = mFontLineSpacing - rawLineSpacing;
         mFontAscent = (int) Math.ceil(mMeasurePaint.ascent());
-        mFontLineSpacingAndAscent = mFontLineSpacing + mFontAscent;
+        mFontLineSpacingAndAscent = rawLineSpacing + mFontAscent + (extraLeading / 2);
         mFontWidth = mMeasurePaint.measureText("X");
 
         mLineThickness = Math.max(1f, textSize / 14f);
@@ -97,6 +107,12 @@ public final class TerminalRenderer {
      */
     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow, int offsetPx,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
+        render(mEmulator, canvas, topRow, offsetPx, selectionY1, selectionY2, selectionX1, selectionX2, null, -1);
+    }
+
+    public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow, int offsetPx,
+                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
+                             List<int[]> searchMatches, int activeMatchIndex) {
         final boolean reverseVideo = mEmulator.isReverseVideo();
         final int endRow = Math.min(mEmulator.mRows, topRow + mEmulator.mRows + (offsetPx > 0 ? 1 : 0));
         final int cursorCol = mEmulator.getCursorCol();
@@ -128,6 +144,19 @@ public final class TerminalRenderer {
 
             TerminalRow lineObject = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
             drawRow(mEmulator, canvas, lineObject, heightOffset, cursorX, selx1, selx2, reverseVideo, cursorShape);
+
+            if (searchMatches != null && !searchMatches.isEmpty()) {
+                for (int i = 0; i < searchMatches.size(); i++) {
+                    int[] m = searchMatches.get(i);
+                    if (m[0] == row) {
+                        float l = m[1] * mFontWidth;
+                        float r = m[2] * mFontWidth;
+                        float top = heightOffset - mFontLineSpacing;
+                        mHighlightPaint.setColor(i == activeMatchIndex ? 0x88FF8F00 : 0x44FFD54F);
+                        canvas.drawRoundRect(l, top, r, heightOffset, 4f, 4f, mHighlightPaint);
+                    }
+                }
+            }
         }
 
         if (translated) canvas.restore();

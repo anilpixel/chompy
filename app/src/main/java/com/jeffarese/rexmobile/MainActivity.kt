@@ -24,6 +24,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,11 +43,13 @@ import com.jeffarese.rexmobile.ui.CrashScreen
 import com.jeffarese.rexmobile.ui.HomeScreen
 import com.jeffarese.rexmobile.ui.HapticsFromSettings
 import com.jeffarese.rexmobile.ui.HostsScreen
+import com.jeffarese.rexmobile.ui.LocalStrings
 import com.jeffarese.rexmobile.ui.Rex
 import com.jeffarese.rexmobile.ui.RexTheme
 import com.jeffarese.rexmobile.ui.SettingsScreen
 import com.jeffarese.rexmobile.ui.Target
 import com.jeffarese.rexmobile.ui.TerminalScreen
+import com.jeffarese.rexmobile.ui.rememberAppStrings
 import com.jeffarese.rexmobile.ui.onboarding.FirstRun
 import com.jeffarese.rexmobile.ui.onboarding.OnboardingScreen
 import kotlinx.coroutines.CancellationException
@@ -141,6 +144,9 @@ class MainActivity : ComponentActivity() {
                     return@RexTheme
                 }
                 val model = remember { (application as RexMobileApp).model }
+                val appLanguage by model.settings.appLanguage.flow.collectAsState()
+                val appStrings = rememberAppStrings(appLanguage)
+                CompositionLocalProvider(LocalStrings provides appStrings) {
                 val appearance by model.settings.appearance.flow.collectAsState()
                 LaunchedEffect(appearance) { startingTheme(appearance) }
                 val firstRun = remember { FirstRun(this) }
@@ -259,6 +265,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } }
+                }
             }
         }
     }

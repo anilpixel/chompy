@@ -15,6 +15,20 @@ enum class KeepScreenOn(val label: String) {
     NEVER("Never"),
 }
 
+/** Which CJK fallback font the terminal uses alongside JetBrains Mono. */
+enum class CjkFontStyle(val label: String, val zhLabel: String) {
+    MAPLE_MONO_CN("Maple Mono CN", "Maple Mono CN (2:1 等宽)"),
+    SYSTEM_SANS("System Sans", "系统无衬线"),
+    SYSTEM_MONO("System Mono", "系统等宽 (原版)"),
+}
+
+/** Display language for app UI. */
+enum class AppLanguage(val label: String) {
+    SYSTEM("跟随系统 / System"),
+    ZH_CN("简体中文"),
+    EN("English"),
+}
+
 /** One setting: its current value, which screens can watch, and what saves it. */
 class Setting<T>(initial: T, private val save: (T) -> Unit) {
     private val _flow = MutableStateFlow(initial)
@@ -40,6 +54,26 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
     /** Phone-mode text size in pixels. Pinching a terminal changes it too. */
     val textSizePx = Setting(prefs.getInt(TEXT_SIZE, defaultTextPx).coerceIn(minTextPx, maxTextPx)) {
         prefs.edit().putInt(TEXT_SIZE, it).apply()
+    }
+
+    /** Terminal line height multiplier (1.0 .. 1.3). */
+    val lineHeightScale = Setting(prefs.getFloat(LINE_HEIGHT_SCALE, 1.0f).coerceIn(1.0f, 1.3f)) {
+        prefs.edit().putFloat(LINE_HEIGHT_SCALE, it).apply()
+    }
+
+    /** CJK fallback font style for the terminal. */
+    val cjkFontStyle = Setting(
+        prefs.getString(CJK_FONT_STYLE, null)?.let { s -> CjkFontStyle.entries.firstOrNull { it.name == s } } ?: CjkFontStyle.MAPLE_MONO_CN,
+    ) { prefs.edit().putString(CJK_FONT_STYLE, it.name).apply() }
+
+    /** App UI display language. */
+    val appLanguage = Setting(
+        prefs.getString(APP_LANGUAGE, null)?.let { s -> AppLanguage.entries.firstOrNull { it.name == s } } ?: AppLanguage.SYSTEM,
+    ) { prefs.edit().putString(APP_LANGUAGE, it.name).apply() }
+
+    /** Serialized JSON array of user command / prompt snippets. Null means use defaults. */
+    val snippetsJson = Setting<String?>(prefs.getString(SNIPPETS_JSON, null)) {
+        if (it == null) prefs.edit().remove(SNIPPETS_JSON).apply() else prefs.edit().putString(SNIPPETS_JSON, it).apply()
     }
 
     /** Resize terminals to this phone (true), or mirror the desktop's size. The terminal's top bar toggles it too. */
@@ -161,6 +195,11 @@ class Settings(context: Context, private val prefs: SharedPreferences) {
 
     companion object {
         const val TEXT_SIZE = "phone_text_px"
+        const val LINE_HEIGHT_SCALE = "line_height_scale"
+        const val CJK_FONT_STYLE = "cjk_font_style"
+        const val APP_LANGUAGE = "app_language"
+        const val SNIPPETS_JSON = "snippets_json"
+        val LINE_HEIGHT_CHOICES = listOf(1.0f, 1.1f, 1.2f, 1.3f)
         const val PHONE_MODE = "phone_mode"
         const val TERMINAL_HEADER_COLLAPSED = "terminal_header_collapsed"
         const val CLAUDE_STRIP_SHOWN = "claude_strip_shown"

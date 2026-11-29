@@ -399,8 +399,12 @@ public final class TerminalView extends View {
                 if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) mClient.logInfo(LOG_TAG, "IME: finishComposingText()");
                 super.finishComposingText();
 
-                sendTextToTerminal(getEditable());
-                getEditable().clear();
+                Editable content = getEditable();
+                if (content.length() > 0) {
+                    sendTextToTerminal(content);
+                    BaseInputConnection.removeComposingSpans(content);
+                    content.clear();
+                }
                 return true;
             }
 
@@ -414,8 +418,11 @@ public final class TerminalView extends View {
                 if (mEmulator == null) return true;
 
                 Editable content = getEditable();
-                sendTextToTerminal(content);
-                content.clear();
+                if (content.length() > 0) {
+                    sendTextToTerminal(content);
+                    BaseInputConnection.removeComposingSpans(content);
+                    content.clear();
+                }
                 return true;
             }
 
@@ -424,10 +431,17 @@ public final class TerminalView extends View {
                 if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
                     mClient.logInfo(LOG_TAG, "IME: deleteSurroundingText(" + leftLength + ", " + rightLength + ")");
                 }
-                // The stock Samsung keyboard with 'Auto check spelling' enabled sends leftLength > 1.
-                KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
-                for (int i = 0; i < leftLength; i++) sendKeyEvent(deleteKey);
-                return super.deleteSurroundingText(leftLength, rightLength);
+                // If CJK IME has composing text in the local editable, delete from it first so
+                // pressing backspace while typing pinyin does not accidentally erase remote terminal text.
+                Editable content = getEditable();
+                int localLen = content != null ? content.length() : 0;
+                int remoteDeletes = Math.max(0, leftLength - localLen);
+                boolean result = super.deleteSurroundingText(leftLength, rightLength);
+                if (remoteDeletes > 0) {
+                    KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
+                    for (int i = 0; i < remoteDeletes; i++) sendKeyEvent(deleteKey);
+                }
+                return result;
             }
 
             void sendTextToTerminal(CharSequence text) {
@@ -575,14 +589,58 @@ public final class TerminalView extends View {
      *
      * @param textSize the new font size, in density-independent pixels.
      */
+    private float mLineHeightScale = 1.0f;
+    private java.util.List<int[]> mSearchMatches = null;
+    private int mActiveSearchMatch = -1;
+
     public void setTextSize(int textSize) {
         mRenderer = new TerminalRenderer(
             textSize,
             mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface,
-            mRenderer == null ? null : mRenderer.mBoldTypeface
+            mRenderer == null ? null : mRenderer.mBoldTypeface,
+            mLineHeightScale
         );
         onRowHeightChanged();
         updateSize();
+    }
+
+    public void setLineHeightScale(float scale) {
+        float clamped = Math.max(0.9f, Math.min(1.6f, scale));
+        if (Math.abs(clamped - mLineHeightScale) < 0.001f) return;
+        mLineHeightScale = clamped;
+        if (mRenderer != null) {
+            mRenderer = new TerminalRenderer(mRenderer.mTextSize, mRenderer.mTypeface, mRenderer.mBoldTypeface, mLineHeightScale);
+            onRowHeightChanged();
+            updateSize();
+            invalidate();
+        }
+    }
+
+    public void setSearchMatches(java.util.List<int[]> matches, int activeIndex) {
+        mSearchMatches = matches;
+        mActiveSearchMatch = activeIndex;
+        invalidate();
+    }
+
+    public void clearSearchMatches() {
+        if (mSearchMatches == null && mActiveSearchMatch == -1) return;
+        mSearchMatches = null;
+        mActiveSearchMatch = -1;
+        invalidate();
+    }
+
+    /** Scroll so that [targetRow] (0..mRows-1 live, negative for history) is centered in the viewport. */
+    public void scrollToRow(int targetRow) {
+        stopScrolling();
+        if (mEmulator == null || mRenderer == null) return;
+        int lineHeight = mRenderer.mFontLineSpacing;
+        if (lineHeight <= 0) return;
+        int desiredTopRow = targetRow - (mEmulator.mRows / 3);
+        int clampedTopRow = Math.max(-historyRows(), Math.min(0, desiredTopRow));
+        mScroll.setPosition(clampedTopRow * lineHeight, lineHeight, historyRows());
+        onScrolled();
+        reportScrollback();
+        invalidate();
     }
 
     /** The width of one cell, in pixels. */
@@ -605,7 +663,7 @@ public final class TerminalView extends View {
     }
 
     public void setTypeface(Typeface newTypeface, Typeface newBoldTypeface) {
-        mRenderer = new TerminalRenderer(mRenderer == null ? 12 : mRenderer.mTextSize, newTypeface, newBoldTypeface);
+        mRenderer = new TerminalRenderer(mRenderer == null ? 12 : mRenderer.mTextSize, newTypeface, newBoldTypeface, mLineHeightScale);
         onRowHeightChanged();
         updateSize();
         invalidate();
@@ -1320,7 +1378,7 @@ public final class TerminalView extends View {
                 mTextSelectionCursorController.getSelectors(sel);
             }
 
-            mRenderer.render(mEmulator, canvas, mScroll.getTopRow(), drawnOffsetPixels(), sel[0], sel[1], sel[2], sel[3]);
+            mRenderer.render(mEmulator, canvas, mScroll.getTopRow(), drawnOffsetPixels(), sel[0], sel[1], sel[2], sel[3], mSearchMatches, mActiveSearchMatch);
 
             // render the text selection handles
             renderTextSelection();

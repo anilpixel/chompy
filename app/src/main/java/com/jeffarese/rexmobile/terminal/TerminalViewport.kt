@@ -82,6 +82,31 @@ class TerminalViewport(context: Context, typeface: Typeface, boldTypeface: Typef
     /** Glide back to the live screen, stopping any fling. */
     fun scrollToBottom() = terminalView.scrollToBottom()
 
+    /** Update regular/bold typefaces at runtime when the user changes font style in Settings. */
+    fun setTypefaces(regular: Typeface, bold: Typeface?) {
+        measurePaint.typeface = regular
+        terminalView.setTypeface(regular, bold)
+        relayout()
+    }
+
+    /** Update line height multiplier (1.0..1.3) at runtime. */
+    fun setLineHeightScale(scale: Float) {
+        terminalView.setLineHeightScale(scale)
+        relayout()
+    }
+
+    fun setSearchMatches(matches: List<IntArray>, activeIndex: Int) {
+        terminalView.setSearchMatches(matches, activeIndex)
+    }
+
+    fun clearSearchMatches() {
+        terminalView.clearSearchMatches()
+    }
+
+    fun scrollToRow(row: Int) {
+        terminalView.scrollToRow(row)
+    }
+
     /** Sticky modifiers from the key bar, used once by the next typed key. */
     var stickyShift = false
     var stickyCtrl = false

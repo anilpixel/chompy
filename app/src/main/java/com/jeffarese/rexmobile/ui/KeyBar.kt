@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardHide
@@ -130,6 +131,7 @@ fun KeyBar(
     keys: List<String> = KEY_BAR_IDS,
     stripShown: Boolean = false,
     onToggleStrip: (() -> Unit)? = null,
+    onOpenSnippets: (() -> Unit)? = null,
     enabled: Boolean = true,
 ) {
     val haptics = rememberViewHaptics()
@@ -187,6 +189,11 @@ fun KeyBar(
                     if (stripShown) "Hide Claude's controls" else "Show Claude's controls",
                     tint = if (stripShown) Rex.accent else Rex.text,
                 )
+            }
+        }
+        if (onOpenSnippets != null) {
+            IconButton(onClick = onOpenSnippets) {
+                Icon(Icons.Outlined.Bolt, "Snippets", tint = Rex.text)
             }
         }
         IconButton(onClick = onToggleTyping) {

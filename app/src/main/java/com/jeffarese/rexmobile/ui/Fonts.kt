@@ -10,6 +10,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.res.ResourcesCompat
 import com.jeffarese.rexmobile.R
+import com.jeffarese.rexmobile.model.CjkFontStyle
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The monospace font of the terminal and of the app's terminal text: JetBrainsMono Nerd Font Mono, then
@@ -42,16 +44,21 @@ object RexFonts {
         mono
     }
 
-    /** For the terminal regular weight. */
-    fun terminal(context: Context): Typeface {
+    private val terminalCache = ConcurrentHashMap<CjkFontStyle, Typeface>()
+    private val terminalBoldCache = ConcurrentHashMap<CjkFontStyle, Typeface>()
+
+    /** For the terminal regular weight, honoring the selected [style]. */
+    fun terminal(context: Context, style: CjkFontStyle = CjkFontStyle.MAPLE_MONO_CN): Typeface {
         if (app == null) init(context)
-        return terminal
+        if (style == CjkFontStyle.MAPLE_MONO_CN) return terminal
+        return terminalCache.getOrPut(style) { build(bold = false, style = style) ?: plain() ?: Typeface.MONOSPACE }
     }
 
     /** For the terminal bold weight (real bold glyphs for both Latin and CJK, avoiding blurry fake bold). */
-    fun terminalBold(context: Context): Typeface? {
+    fun terminalBold(context: Context, style: CjkFontStyle = CjkFontStyle.MAPLE_MONO_CN): Typeface? {
         if (app == null) init(context)
-        return terminalBold
+        if (style == CjkFontStyle.MAPLE_MONO_CN) return terminalBold
+        return terminalBoldCache[style] ?: buildBoldOnly(style)?.also { terminalBoldCache[style] = it }
     }
 
     /** For Compose: regular and bold, with the symbol fonts when there are custom fallbacks. */
@@ -60,20 +67,20 @@ object RexFonts {
 
     private fun plain(): Typeface? = app?.let { ctx -> runCatching { ResourcesCompat.getFont(ctx, R.font.jetbrains_mono) }.getOrNull() }
 
-    private fun build(bold: Boolean): Typeface? {
+    private fun build(bold: Boolean, style: CjkFontStyle = CjkFontStyle.MAPLE_MONO_CN): Typeface? {
         if (Build.VERSION.SDK_INT < 29) return null
         // Throwable: some environments, such as unit tests, can't load fonts at all.
         return try {
-            files?.typeface(bold)
+            files?.typeface(bold, style)
         } catch (e: Throwable) {
             null
         }
     }
 
-    private fun buildBoldOnly(): Typeface? {
+    private fun buildBoldOnly(style: CjkFontStyle = CjkFontStyle.MAPLE_MONO_CN): Typeface? {
         if (Build.VERSION.SDK_INT < 29) return null
         return try {
-            files?.boldTypeface()
+            files?.boldTypeface(style)
         } catch (e: Throwable) {
             null
         }
@@ -100,26 +107,32 @@ object RexFonts {
         private val cjkBold = font(res, R.font.maple_mono_cn_bold, 700)
         private val symbols = SYMBOLS.map { android.graphics.fonts.FontFamily.Builder(font(res, it)).build() }
 
-        fun typeface(withBold: Boolean): Typeface {
+        fun typeface(withBold: Boolean, style: CjkFontStyle = CjkFontStyle.MAPLE_MONO_CN): Typeface {
             val main = android.graphics.fonts.FontFamily.Builder(regular)
             if (withBold) main.addFont(bold)
-            val cjk = android.graphics.fonts.FontFamily.Builder(cjkRegular)
-            if (withBold) cjk.addFont(cjkBold)
             val builder = Typeface.CustomFallbackBuilder(main.build())
             for (family in symbols) builder.addCustomFallback(family)
-            builder.addCustomFallback(cjk.build())
-            return builder.setSystemFallback("sans-serif").build()
+            if (style == CjkFontStyle.MAPLE_MONO_CN) {
+                val cjk = android.graphics.fonts.FontFamily.Builder(cjkRegular)
+                if (withBold) cjk.addFont(cjkBold)
+                builder.addCustomFallback(cjk.build())
+            }
+            val fallback = if (style == CjkFontStyle.SYSTEM_MONO) "monospace" else "sans-serif"
+            return builder.setSystemFallback(fallback).build()
         }
 
-        fun boldTypeface(): Typeface {
+        fun boldTypeface(style: CjkFontStyle = CjkFontStyle.MAPLE_MONO_CN): Typeface {
             val main = android.graphics.fonts.FontFamily.Builder(bold).build()
-            val cjk = android.graphics.fonts.FontFamily.Builder(cjkBold).build()
             val builder = Typeface.CustomFallbackBuilder(main)
             for (family in symbols) builder.addCustomFallback(family)
-            builder.addCustomFallback(cjk)
+            if (style == CjkFontStyle.MAPLE_MONO_CN) {
+                val cjk = android.graphics.fonts.FontFamily.Builder(cjkBold).build()
+                builder.addCustomFallback(cjk)
+            }
+            val fallback = if (style == CjkFontStyle.SYSTEM_MONO) "monospace" else "sans-serif"
             return builder
                 .setStyle(android.graphics.fonts.FontStyle(android.graphics.fonts.FontStyle.FONT_WEIGHT_BOLD, android.graphics.fonts.FontStyle.FONT_SLANT_UPRIGHT))
-                .setSystemFallback("sans-serif")
+                .setSystemFallback(fallback)
                 .build()
         }
     }

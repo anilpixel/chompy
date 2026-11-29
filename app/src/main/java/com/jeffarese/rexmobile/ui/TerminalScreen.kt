@@ -67,7 +67,13 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle as ComposeTextStyle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -99,6 +105,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -131,6 +138,9 @@ import androidx.compose.ui.zIndex
 import com.jeffarese.rexmobile.model.AppModel
 import com.jeffarese.rexmobile.model.BlockMeta
 import com.jeffarese.rexmobile.model.ConnStatus
+import com.jeffarese.rexmobile.model.SnippetStore
+import com.jeffarese.rexmobile.terminal.SearchMatch
+import com.jeffarese.rexmobile.terminal.searchTerminal
 import com.jeffarese.rexmobile.model.KeepScreenOn
 import com.jeffarese.rexmobile.rex.ProgramStatus
 import com.jeffarese.rexmobile.rex.StreamState
@@ -207,14 +217,58 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
     }
     fun newTab() = open("Opening a tab…", "open a tab", { conn.newWindow(sid) }) { windowId = it }
 
+    val cjkFontStyle by settings.cjkFontStyle.flow.collectAsState()
+    val lineHeightScale by settings.lineHeightScale.flow.collectAsState()
+    val s = LocalStrings.current
     val viewport = remember {
-        TerminalViewport(context, RexFonts.terminal(context), RexFonts.terminalBold(context)).apply {
+        TerminalViewport(context, RexFonts.terminal(context, cjkFontStyle), RexFonts.terminalBold(context, cjkFontStyle)).apply {
             phoneTextSize = settings.textSizePx.value
             onPhoneTextSizeChanged = { settings.textSizePx.value = it }
+            setLineHeightScale(lineHeightScale)
         }
+    }
+    LaunchedEffect(cjkFontStyle) {
+        viewport.setTypefaces(RexFonts.terminal(context, cjkFontStyle), RexFonts.terminalBold(context, cjkFontStyle))
+    }
+    LaunchedEffect(lineHeightScale) {
+        viewport.setLineHeightScale(lineHeightScale)
     }
 
     val terminal = remember(blockId) { blockId?.let { model.terminal(conn, sid, it) } }
+
+    // Terminal scrollback search state
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchMatches by remember { mutableStateOf<List<SearchMatch>>(emptyList()) }
+    var searchIndex by remember { mutableStateOf(-1) }
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(searchOpen, searchQuery, terminal) {
+        val emu = terminal?.session?.emulator
+        if (!searchOpen || searchQuery.isBlank() || emu == null) {
+            searchMatches = emptyList()
+            searchIndex = -1
+            viewport.clearSearchMatches()
+        } else {
+            val found = searchTerminal(emu, searchQuery)
+            searchMatches = found
+            val idx = if (found.isEmpty()) -1 else found.lastIndex
+            searchIndex = idx
+            viewport.setSearchMatches(found.map { it.toIntArray() }, idx)
+            if (idx >= 0) viewport.scrollToRow(found[idx].row)
+        }
+    }
+    fun jumpSearch(delta: Int) {
+        if (searchMatches.isEmpty()) return
+        val next = (searchIndex + delta + searchMatches.size) % searchMatches.size
+        searchIndex = next
+        viewport.setSearchMatches(searchMatches.map { it.toIntArray() }, next)
+        viewport.scrollToRow(searchMatches[next].row)
+    }
+    BackHandler(enabled = searchOpen) {
+        searchOpen = false
+        searchQuery = ""
+    }
+
     DisposableEffect(terminal) {
         if (terminal != null) {
             viewport.attach(terminal.session)
@@ -405,6 +459,9 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
                     )
                 }
             }
+            IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) searchQuery = "" }) {
+                Icon(Icons.Outlined.Search, s.searchTerminal, tint = if (searchOpen) Rex.accent else Rex.text)
+            }
             IconButton(onClick = { if (landscape) landscapeHeader = false else settings.terminalHeaderCollapsed.value = true }) {
                 Icon(Icons.Outlined.ExpandLess, "Hide the header", tint = Rex.text)
             }
@@ -414,27 +471,31 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
                     menu = true
                 }) { Icon(Icons.Outlined.MoreVert, "More", tint = Rex.text) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("New tab") }, enabled = opening == null, onClick = {
+                    DropdownMenuItem(text = { Text(s.searchTerminal) }, onClick = {
+                        menu = false
+                        searchOpen = true
+                    })
+                    DropdownMenuItem(text = { Text(s.newTab) }, enabled = opening == null, onClick = {
                         menu = false
                         newTab()
                     })
                     if (blockId != null) {
-                        DropdownMenuItem(text = { Text("Split right") }, enabled = opening == null, onClick = {
+                        DropdownMenuItem(text = { Text(s.splitRight) }, enabled = opening == null, onClick = {
                             menu = false
                             open("Splitting the pane…", "split the pane", { conn.splitBlock(sid, blockId, "horizontal") })
                         })
-                        DropdownMenuItem(text = { Text("Split down") }, enabled = opening == null, onClick = {
+                        DropdownMenuItem(text = { Text(s.splitDown) }, enabled = opening == null, onClick = {
                             menu = false
                             open("Splitting the pane…", "split the pane", { conn.splitBlock(sid, blockId, "vertical") })
                         })
                     }
                     DropdownMenuItem(
-                        text = { Text("Fit to this phone") },
+                        text = { Text(s.fitToPhone) },
                         trailingIcon = { if (phoneMode) Icon(Icons.Outlined.Check, "On", tint = Rex.accent) },
                         onClick = { menu = false; settings.phoneMode.value = !phoneMode },
                     )
-                    if (!phoneMode) DropdownMenuItem(text = { Text("Reset zoom") }, onClick = { menu = false; viewport.resetZoom() })
-                    if (menuLinks.isNotEmpty()) DropdownMenuItem(text = { Text("Open link…") }, onClick = {
+                    if (!phoneMode) DropdownMenuItem(text = { Text(s.resetZoom) }, onClick = { menu = false; viewport.resetZoom() })
+                    if (menuLinks.isNotEmpty()) DropdownMenuItem(text = { Text(s.openLink) }, onClick = {
                         menu = false
                         linksDialog = menuLinks
                     })
@@ -445,19 +506,68 @@ fun TerminalScreen(model: AppModel, target: Target, onBack: () -> Unit) {
                         // Android 13 and later confirm a copy themselves.
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                     }
-                    DropdownMenuItem(text = { Text("Copy screen") }, onClick = {
+                    DropdownMenuItem(text = { Text(s.copyScreen) }, onClick = {
                         copy(terminal?.let { visibleText(it, viewport.terminalView.topRow) }.orEmpty())
                     })
-                    DropdownMenuItem(text = { Text("Copy all text") }, onClick = {
+                    DropdownMenuItem(text = { Text(s.copyAll) }, onClick = {
                         copy(terminal?.session?.emulator?.screen?.transcriptTextWithFullLinesJoined.orEmpty())
                     })
-                    DropdownMenuItem(text = { Text("Reconnect") }, onClick = {
+                    DropdownMenuItem(text = { Text(s.reconnect) }, onClick = {
                         menu = false
                         conn.ensureAlive(force = true)
                         terminal?.reconnectNow()
                     })
                     HorizontalDivider(color = Rex.divider)
-                    DropdownMenuItem(text = { Text("Close pane", color = Rex.error) }, onClick = { menu = false; confirmClosePane = true })
+                    DropdownMenuItem(text = { Text(s.closePane, color = Rex.error) }, onClick = { menu = false; confirmClosePane = true })
+                }
+            }
+        }
+
+        // Scrollback search bar
+        AnimatedVisibility(
+            visible = searchOpen,
+            enter = expandVertically(tween(150)) + fadeIn(tween(120)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(100)),
+        ) {
+            LaunchedEffect(Unit) {
+                withFrameNanos {}
+                runCatching { searchFocus.requestFocus() }
+            }
+            Row(
+                Modifier.fillMaxWidth().background(Rex.surface).padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Rex.bg).padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (searchQuery.isEmpty()) Text(s.searchHint, color = Rex.textFaint, fontSize = 14.sp, maxLines = 1)
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = ComposeTextStyle(color = Rex.text, fontSize = 14.sp),
+                        cursorBrush = SolidColor(Rex.accent),
+                        modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                val countText = when {
+                    searchQuery.isBlank() -> ""
+                    searchMatches.isEmpty() -> s.noMatches
+                    else -> "${searchIndex + 1}/${searchMatches.size}"
+                }
+                if (countText.isNotEmpty()) {
+                    Text(countText, color = Rex.textDim, fontFamily = Rex.mono, fontSize = 12.sp)
+                }
+                IconButton(onClick = { jumpSearch(-1) }, enabled = searchMatches.isNotEmpty(), modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.KeyboardArrowUp, "Previous", tint = if (searchMatches.isNotEmpty()) Rex.text else Rex.textFaint)
+                }
+                IconButton(onClick = { jumpSearch(1) }, enabled = searchMatches.isNotEmpty(), modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.KeyboardArrowDown, "Next", tint = if (searchMatches.isNotEmpty()) Rex.text else Rex.textFaint)
+                }
+                IconButton(onClick = { searchOpen = false; searchQuery = "" }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.Close, "Close", tint = Rex.textDim)
                 }
             }
         }
@@ -867,10 +977,26 @@ internal fun InputPanel(
         val hiddenKeys by model.settings.hiddenKeys.flow.collectAsState()
         val keyOrder by model.settings.keyOrder.flow.collectAsState()
         val keys = remember(hiddenKeys, keyOrder) { model.settings.shownKeys(KEY_BAR_IDS) }
+        val snippetsRaw by model.settings.snippetsJson.flow.collectAsState()
+        val snippets = remember(snippetsRaw) { SnippetStore.decode(snippetsRaw) }
+        var snippetsOpen by remember { mutableStateOf(false) }
+        if (snippetsOpen) {
+            SnippetsDialog(
+                snippets = snippets,
+                onSaveList = { model.settings.snippetsJson.value = SnippetStore.encode(it) },
+                onInsert = { text ->
+                    val merged = if (draft.text.isEmpty()) text else "${draft.text} $text"
+                    updateDraft(TextFieldValue(merged, TextRange(merged.length)))
+                },
+                onSend = { text -> send(text) },
+                onDismiss = { snippetsOpen = false },
+            )
+        }
         KeyBar(
             controls, directTyping, onPaste, onToggleTyping, shiftTab = !(isClaude && stripShown && STRIP_MODE in strip), keys = keys,
             stripShown = stripShown,
             onToggleStrip = if (isClaude) ({ model.settings.claudeStripShown.value = !stripShown }) else null,
+            onOpenSnippets = { snippetsOpen = true },
             enabled = ready,
         )
         AnimatedVisibility(

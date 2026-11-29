@@ -93,7 +93,9 @@ import androidx.compose.ui.unit.sp
 import com.jeffarese.rexmobile.BuildConfig
 import com.jeffarese.rexmobile.CrashLog
 import com.jeffarese.rexmobile.model.Alert
+import com.jeffarese.rexmobile.model.AppLanguage
 import com.jeffarese.rexmobile.model.Appearance
+import com.jeffarese.rexmobile.model.CjkFontStyle
 import com.jeffarese.rexmobile.model.RexTheme
 import com.jeffarese.rexmobile.model.Themes
 import com.jeffarese.rexmobile.model.AppModel
@@ -192,7 +194,11 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
     }
 
     val hosts by model.hostStore.hosts.collectAsState()
+    val s = LocalStrings.current
     val textPx by settings.textSizePx.flow.collectAsState()
+    val lineHeightScale by settings.lineHeightScale.flow.collectAsState()
+    val cjkFontStyle by settings.cjkFontStyle.flow.collectAsState()
+    val appLanguage by settings.appLanguage.flow.collectAsState()
     val phoneMode by settings.phoneMode.flow.collectAsState()
     val keepScreenOn by settings.keepScreenOn.flow.collectAsState()
     val haptics by settings.haptics.flow.collectAsState()
@@ -218,7 +224,7 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
     Column(Modifier.fillMaxSize().background(Rex.bg).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Rex.text) }
-            Text("Settings", style = MaterialTheme.typography.titleLarge, color = Rex.text, modifier = Modifier.weight(1f))
+            Text(s.settings, style = MaterialTheme.typography.titleLarge, color = Rex.text, modifier = Modifier.weight(1f))
         }
         LazyColumn(
             state = listState,
@@ -227,24 +233,26 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
             item {
                 Card {
                     SettingRow(
-                        "Hosts",
-                        hosts.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.label } ?: "Add the Rex servers this phone connects to",
+                        s.hosts,
+                        hosts.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.label } ?: s.hostsSubtitle,
                         onClick = onHosts,
                     ) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim) }
                 }
             }
 
-            item { SectionTitle("Look") }
+            item { SectionTitle(s.sectionLook) }
             item {
                 val appearance by settings.appearance.flow.collectAsState()
                 val themeDark by settings.themeDark.flow.collectAsState()
                 val themeLight by settings.themeLight.flow.collectAsState()
                 val terminalColors by settings.terminalColorsFromTheme.flow.collectAsState()
                 Card {
-                    ChoiceRow("Appearance", appearance, Appearance.entries, label = { it.label }) { settings.appearance.value = it }
+                    ChoiceRow(s.language, appLanguage, AppLanguage.entries, label = { it.label }) { settings.appLanguage.value = it }
+                    Divider()
+                    ChoiceRow(s.appearance, appearance, Appearance.entries, label = { it.label }) { settings.appearance.value = it }
                     Divider()
                     SettingRow(
-                        "Theme",
+                        s.theme,
                         when (appearance) {
                             Appearance.DARK -> model.themes.name(themeDark)
                             Appearance.LIGHT -> model.themes.name(themeLight)
@@ -254,17 +262,17 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     ) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim) }
                     Divider()
                     SwitchRow(
-                        "Terminals in the theme's colors",
-                        "Off, they keep the colors the Mac sends. The Chompy look always does.",
+                        s.terminalColorsFromTheme,
+                        s.terminalColorsSubtitle,
                         terminalColors,
                     ) { settings.terminalColorsFromTheme.value = it }
                 }
             }
 
-            item { SectionTitle("Terminal") }
+            item { SectionTitle(s.sectionTerminal) }
             item {
                 Card {
-                    SettingRow("Text size", "Pinching a terminal changes it too") {
+                    SettingRow(s.textSize, s.textSizeSubtitle) {
                         Stepper(
                             value = "${settings.textSizeSp(textPx)}",
                             canDown = textPx > settings.minTextPx,
@@ -273,20 +281,40 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                         )
                     }
                     val previewSize = with(LocalDensity.current) { textPx.toSp() }
+                    val previewLineHeight = previewSize * (1.35f * lineHeightScale)
                     Text(
-                        "~/code $ claude --continue", color = Rex.text, fontFamily = Rex.mono, fontSize = previewSize, maxLines = 1,
+                        "~/code $ claude --continue\n中文等宽排版与行高预览 1234",
+                        color = Rex.text,
+                        fontFamily = Rex.mono,
+                        fontSize = previewSize,
+                        lineHeight = previewLineHeight,
+                        maxLines = 2,
                         overflow = TextOverflow.Clip,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).fillMaxWidth()
                             .clip(RoundedCornerShape(9.dp)).background(Rex.bg).padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                     Divider()
+                    ChoiceRow(
+                        s.cjkFont,
+                        cjkFontStyle,
+                        CjkFontStyle.entries,
+                        label = { if (s.isZh) it.zhLabel else it.label },
+                    ) { settings.cjkFontStyle.value = it }
+                    Divider()
+                    ChoiceRow(
+                        s.lineHeight,
+                        lineHeightScale,
+                        Settings.LINE_HEIGHT_CHOICES,
+                        label = { "${it}x" },
+                    ) { settings.lineHeightScale.value = it }
+                    Divider()
                     SwitchRow(
-                        "Fit to this phone", if (phoneMode) "Terminals resize to this screen" else "Terminals keep the desktop's size; pinch to zoom",
+                        s.fitToPhone, if (phoneMode) s.fitToPhoneOn else s.fitToPhoneOff,
                         phoneMode,
                     ) { settings.phoneMode.value = it }
                     Divider()
                     ChoiceRow(
-                        "Keep the screen on", keepScreenOn, KeepScreenOn.entries,
+                        s.keepScreenOn, keepScreenOn, KeepScreenOn.entries,
                         detail = when (keepScreenOn) {
                             KeepScreenOn.WORKING -> "Until ${WORKING_AWAKE_MS / 60_000} minutes after you last touch the terminal or type"
                             KeepScreenOn.ALWAYS -> "While a terminal is open"
@@ -296,27 +324,27 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onHosts: () -> Unit, onS
                     ) { settings.keepScreenOn.value = it }
                     Divider()
                     SwitchRow(
-                        "Say when scrolling lags",
-                        "When scrolling Claude in fullscreen waits on the network, a note says why",
+                        s.scrollLagNote,
+                        s.scrollLagNoteSubtitle,
                         lagNote,
                     ) { settings.scrollLagNote.value = it }
                 }
             }
 
-            item { SectionTitle("Key bar") }
+            item { SectionTitle(s.sectionKeyBar) }
             item {
                 Card {
                     val keys = remember(hiddenKeys, keyOrder) { settings.shownKeys(KEY_BAR_IDS) }
-                    SettingRow("Keys", "${keys.size} of ${KEY_BAR_IDS.size}, in your order: ${keys.take(8).joinToString(" ")}…", onClick = { page = Page.KEYS }) {
+                    SettingRow(s.keys, "${keys.size} of ${KEY_BAR_IDS.size}, in your order: ${keys.take(8).joinToString(" ")}…", onClick = { page = Page.KEYS }) {
                         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim)
                     }
                     Divider()
                     val strip = stripItems?.filter { it in STRIP_IDS } ?: DEFAULT_STRIP
-                    SettingRow("Claude's strip", strip.joinToString(", ") { if (it.startsWith("/")) it else stripLabel(it).lowercase() }, onClick = { page = Page.STRIP }) {
+                    SettingRow(s.claudeStrip, strip.joinToString(", ") { if (it.startsWith("/")) it else stripLabel(it).lowercase() }, onClick = { page = Page.STRIP }) {
                         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Rex.textDim)
                     }
                     Divider()
-                    SwitchRow("Haptic feedback", "A tick when you press keys and buttons", haptics) { settings.haptics.value = it }
+                    SwitchRow(s.haptics, s.hapticsSubtitle, haptics) { settings.haptics.value = it }
                 }
             }
 
